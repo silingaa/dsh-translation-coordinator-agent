@@ -46,7 +46,16 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const routeConfig=coordinator.config.plugins.find(row=>row.id==='lead-tools').config;
     assert.equal(routeConfig.executorProvider,'');
     assert.equal(routeConfig.executorModel,'');
-    Object.assign(routeConfig,{executorProvider:'test-provider',executorModel:'executor-model',executorEffort:'high',handoffDir:path.join(testRoot,'handoffs')});
+    // Reproduce the desktop restriction at the plugin activation boundary;
+    // keep the real Registry and Cordis scope carrier/dispatch for event delivery.
+    const wrappedParent=path.join(testRoot,'guarded-parent-tools.mjs');
+    await fs.writeFile(wrappedParent,
+      'import * as parent from '+JSON.stringify(url(path.join(localDir,'parent-tools.js')))+';\n'+
+      'export const { name, inject, Config } = parent;\n'+
+      'export function apply(ctx,config) {\n'+
+      '  const activation=new Proxy(ctx,{get(target,key){if(key==="root") throw Error("dsh-tui: root.events.on is unavailable from a plugin activation"); return Reflect.get(target,key,target);}});\n'+
+      '  if (!(function(){try{activation.root.on("agent/status",()=>{});return false;}catch(error){return error.message.includes("unavailable from a plugin activation");}})()) throw Error("old subscription must fail");\n'+
+      '  return parent.apply(activation,config);\n}\n');
     const presets = patch.flatMap(row => row.insert ?? []).filter(row => row.name === '@deepseek-ai/dsh-agent-preset').map(row => row.config);
     assert.deepEqual(presets.map(p => p.id).sort(), ['coordinator-lead', 'coordinator-lead-reader', 'coordinator-translator', 'lead-coordinator-advisor', 'lead-executor']);
     assert.equal(new Set(presets.map(p=>p.id)).size,presets.length,'Profile snippet preset IDs must be unique');
@@ -93,7 +102,7 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
         assert.match(part, /^[a-z0-9-]+$/);
         const exportTarget=selfManifest.exports?.['./'+part];
         assert(exportTarget,'package does not export subpath ./'+part);
-        result.name = url(path.resolve(localDir,exportTarget));
+        result.name = part==='parent-tools'?url(wrappedParent):url(path.resolve(localDir,exportTarget));
       } else throw new Error('Unexpected plugin name: ' + row.name);
       return result;
     };
@@ -144,8 +153,9 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     ctx.provide('schedule', { deliveryLimits: () => ({ newSessionIntervalSeconds: 60 }) });
     const output = { schema: { type: 'string' }, render: () => [] };
     ctx.tools.register({ name:'pwsh', description:'inherited sentinel', parameters:{type:'object',properties:{}}, output, execute:() => '' });
+    let onResolveCallConfig;
     ctx.provide('llm', {
-      resolveCallConfig: async route => route,
+      resolveCallConfig: async route => { onResolveCallConfig?.(); return route; },
       listProviders: async () => [{id:'test-provider'},{id:'hidden-provider'}],
       listModels: async provider => {
         if(provider!=='test-provider') throw new Error('test provider catalogue unavailable');
@@ -333,10 +343,22 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const queued=await switchTool.execute({lead_id:readerStarted.childId,route:'test-provider/advisor-model'},{agent:translator,signal:new AbortController().signal});
     assert.match(queued,/已排队/);
     assert.equal(targetReader.model.current().model,'alternate-model','route must not switch mid-turn');
+    const otherLead=live.find(a=>a.id===executorStarted.childId);
+    otherLead.status='idle';
+    ctx.emit(scopeTarget(otherLead,otherLead), 'agent/status', {agent:otherLead,status:'idle'});
+    assert.equal(otherLead.model.current().model,'executor-model','another Lead is not switched');
+    assert.equal(targetReader.model.current().model,'alternate-model','another Lead event does not drain the queue');
     targetReader.status='idle';
     ctx.emit(scopeTarget(targetReader,targetReader), 'agent/status', {agent:targetReader,status:'idle'});
     await new Promise(resolve=>setTimeout(resolve,0));
     assert.equal(targetReader.model.current().model,'advisor-model','queued route applies after turn end');
+    targetReader.status='running';
+    onResolveCallConfig=()=>{ targetReader.status='idle'; };
+    try {
+      const immediate=await switchTool.execute({lead_id:targetReader.id,route:'test-provider/reader-model'},{agent:translator,signal:new AbortController().signal});
+      assert.match(immediate,/已切换/,'idle during route validation must not start a stranded queue');
+      assert.equal(targetReader.model.current().model,'reader-model');
+    } finally { onResolveCallConfig=undefined; }
     for (const name of ['lead_start','lead_choose_model','lead_change_advisor','list_agents','send_message','ask_user_question','schedule_create','schedule_list','schedule_view','schedule_edit']) assert(names(translator).includes(name), 'translator missing ' + name);
     for (const name of ['lead_execute','lead_consult','lead_request_advisor_change','lead_capture_handoff','todo_write','web_search','skill']) assert(names(lead).includes(name), 'lead missing ' + name);
     for (const name of ['read','glob','grep','lead_consult','lead_request_advisor_change','lead_list_models','list_agents','send_message']) assert(names(reader).includes(name), 'reader missing ' + name);
@@ -359,6 +381,8 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     await assert.rejects(()=>ctx.tools.get('lead_execute',unconfigured).execute({description:'no route',prompt:'not started'},{agent:unconfigured}),/尚未配置执行模型/);
     await assert.rejects(()=>ctx.tools.get('lead_capture_handoff',unconfigured).execute({summary:'not written'},{agent:unconfigured}),/未写入/);
     assert.equal(launched.length,attempted);
+    const runtime=await import(url(path.join(localDir,'index.js')));
+    await ctx.plugin(runtime,{executorProvider:'test-provider',executorModel:'executor-model',executorEffort:'high',handoffDir:path.join(testRoot,'handoffs')});
     const executorDispatch=ctx.tools.get('lead_execute',lead);
     const dispatched=await executorDispatch.execute({description:'reader must not dispatch',prompt:'test'},{agent:lead,signal:new AbortController().signal});
     assert.equal(typeof dispatched,'string');

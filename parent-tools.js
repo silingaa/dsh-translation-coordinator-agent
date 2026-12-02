@@ -87,7 +87,11 @@ export function apply(ctx, config) {
     const preset = agent.session?.header?.agentPreset;
     if (preset !== 'coordinator-lead' && preset !== 'coordinator-lead-reader') return;
     const queued = pending.get(agent.id);
-    if (queued === undefined) return;
+    if (!queued) return;
+    if (ctx.agents.get(agent.id)!==agent || agent.session?.header?.parentSession!==queued.parentId) {
+      pending.delete(agent.id);
+      return;
+    }
     try {
       agent.model.select({ provider:queued.route.provider, model:queued.route.model, reasoningEffort:queued.route.reasoningEffort });
       if (pending.get(agent.id) === queued) pending.delete(agent.id);
@@ -95,7 +99,10 @@ export function apply(ctx, config) {
       ctx.logger.warn('lead route switch failed for %s: %s', agent.id, String(error));
     }
   };
-  ctx.effect(() => ctx.root.on('agent/status', applyQueuedRoute), 'lead-parent-tools.model-switch-status');
+  // The host emits Agent status with a scope carrier. Subscribe across scopes
+  // without accessing the guarded root; Cordis owns disposal for this activation.
+  ctx.on('agent/status', applyQueuedRoute, { global: true });
+  ctx.on('agent/disposed', ({agent}) => { if (agent) pending.delete(agent.id); }, { global: true });
 
   ctx.tools.register({
     name: 'lead_routes',
@@ -241,7 +248,7 @@ export function apply(ctx, config) {
 
   ctx.tools.register({
     name: 'lead_set_model',
-    description: 'Switch a lead model route. Applies after its current turn ends.',
+    description: 'Switch an owned Lead model route. Applies immediately if idle, otherwise at its next idle status.',
     parameters: { type: 'object', properties: { lead_id: { type: 'string' }, route: { type: 'string' } }, required: ['lead_id', 'route'] },
     output,
     async execute(args, exec) {
@@ -250,10 +257,13 @@ export function apply(ctx, config) {
       if (!header || header.parentSession!==exec.agent.id || !Object.values(PRESET_FOR_ROLE).includes(header.agentPreset)) throw new Error('只能切换当前翻译层直接创建的 Lead。');
       const route = await pick(args.route);
       await ctx.llm.resolveCallConfig(route,exec.signal);
+      const current=agent.session?.header;
+      if (ctx.agents.get(args.lead_id)!==agent || current?.parentSession!==exec.agent.id || !Object.values(PRESET_FOR_ROLE).includes(current?.agentPreset)) throw new Error('目标 Lead 已变更，未切换模型。');
       if (agent.status === 'running') {
-        pending.set(args.lead_id, { route, requestedRoute:args.route });
-        return '已排队：Lead ' + args.lead_id + ' 会在当前回合结束后切换到模型 ' + args.route;
+        pending.set(args.lead_id, { route, parentId:exec.agent.id });
+        return '已排队：Lead ' + args.lead_id + ' 会在下次空闲时切换到模型 ' + args.route;
       }
+      pending.delete(args.lead_id);
       agent.model.select({ provider:route.provider, model:route.model, reasoningEffort:route.reasoningEffort });
       return '已切换：Lead ' + args.lead_id + ' 现在使用模型 ' + args.route;
     }

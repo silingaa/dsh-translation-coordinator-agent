@@ -4,10 +4,22 @@ export const inject = ['subagents', 'agents', 'tokenMeter'];
 export const Config = schema.object({
   reportThresholds: schema.array(schema.number().step(1).min(1)).default([200000,300000,400000,500000,600000,700000,725000,750000,775000]).volatile(),
   handoffDraftFrom: schema.number().step(1).min(1).default(600000).volatile(),
-  handoffTrigger: schema.number().step(1).min(1).default(750000).volatile()
+  handoffTrigger: schema.number().step(1).min(1).default(750000).volatile(),
+  executorProvider: schema.string().default('').volatile(),
+  executorModel: schema.string().default('').volatile(),
+  executorEffort: schema.string().default('').volatile(),
+  handoffDir: schema.string().default('').volatile()
 });
 
 export function apply(ctx, config) {
+  ctx.provide('leadCoordinatorProfileSettings', {
+    execution: () => ({
+      provider: config.executorProvider.get().trim(),
+      model: config.executorModel.get().trim(),
+      reasoningEffort: config.executorEffort.get().trim()
+    }),
+    handoffDirectory: () => config.handoffDir.get().trim()
+  });
   const sent = new WeakMap();
   const queued = new WeakSet();
   ctx.on('session/event', (session) => {

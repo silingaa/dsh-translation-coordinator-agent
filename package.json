@@ -1,6 +1,6 @@
 {
   "name": "dsh-lead-coordinator-mode",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "DSH Lead coordinator, Reader and Executor workflow bundle.",
@@ -38,7 +38,7 @@
     "README.md",
     "ACCEPTANCE.md",
     "advisor-guard.js",
-    "profile.package.example.json",
+    "profile-settings.example.yml",
     "release-test.mjs"
   ],
   "dsh": {

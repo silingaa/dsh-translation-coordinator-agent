@@ -13,15 +13,42 @@
 
 带「内部子角色」提示的模式不要在主窗口单独选。消息成功转交不代表工作已经完成，执行者应回报实际结果和阻塞。
 
-## 从本地克隆安装
+## 安装到测试 Profile
 
-1. 克隆维护者提供的仓库到固定目录。先在克隆目录运行 `pnpm install --ignore-scripts`，安装包自身声明的依赖。模型密钥只放在 DSH 自己的模型渠道设置里。
-2. 备份目标 DSH Profile 的 `package.json` 和用户补丁。将 [Profile 注册示例](profile.package.example.json) 中的两项合并到已有清单：**保留原依赖及原 bundle 顺序**，把示例 `link:` 路径换成从 Profile 到克隆目录的实际路径。不要覆盖整份清单，也不要复制另一台机器的配置。
-3. 用该版本 DSH 的包管理器同步 Profile 依赖（使用 pnpm 的 Profile 可在该目录运行 `pnpm install --ignore-scripts`）。然后重启 DSH，新建会话选择绿色入口。本包的 [预设补丁](cordis.patch.yml) 由 bundle 自动加载，**不要再复制到 Profile 用户补丁**。如果装过旧的本地版，先退出旧会话并从用于测试的 Profile 移除旧注册，避免相同预设 ID 冲突。
-4. 只读模式无需预填执行模型。要派发修改任务，在 DSH 的 `lead-coordination-tools` 插件设置填写 `executorProvider`（渠道 ID）、`executorModel`（精确模型 ID）；`executorEffort` 留空使用适配器默认值。若该宿主无法在设置页编辑嵌套插件，请在自己克隆的 [预设补丁](cordis.patch.yml#L141-L150) 内填写 `lead-tools` 的对应值，再重启。不要填写 API 密钥。
-5. 可选：在同处填写 `handoffDir` 的**绝对目录**，启用交接文件输出。未配置时不会落盘。交接材料可能包含工作内容，使用自己的私有目录，不要随仓库发布。
+先准备 **Git**（从仓库或 Git 测试包克隆时需要）、**Node.js 22.13 或更新版本**及 **pnpm 11**。建议先运行 `git --version`、`node --version` 和 `pnpm --version` 检查。使用已初始化的测试 Profile；安装前退出正在使用该配置的 DSH 窗口。
 
-更新前备份本机配置，并用指定提交或标签进行更新。若编辑过克隆内的补丁，先备份、核对差异再合并，不要覆盖本机配置。回滚时从 Profile 移除此包依赖和 bundle 项，恢复备份后同步依赖并重启；不删除交接材料。
+### 从源码打包，再用 DSH 安装
+
+在克隆根目录运行：
+
+```powershell
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm pack --pack-destination dist
+$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.1.tgz').Path
+dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
+```
+
+将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.1.tgz`。
+
+如果 `dsh` 不在 PATH，Windows Desktop 可使用安装目录中的命令包装器，例如：
+
+```powershell
+& "D:/应用 安装/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd" plugin --profile <测试配置名> add "$Tgz"
+```
+
+新安装时 `add` 会登记依赖和 bundle；不要手改 `package.json` 的 `link:` 或复制包内预设补丁。升级时如果该包曾被移出 bundle 列表，或装过提供同名预设的旧本地版，先在测试配置中移除旧包，再安装新包。
+
+**安装前置验收**：重启 DSH，新建会话，确认模式列表出现绿色入口，且没有红色「加载失败」。若报错，停止后续验收，记录宿主版本、包版本与去敏错误。Desktop 的 `--dump-config` 受宿主限制，不作为预检步骤。
+
+### 每台设备独立配置
+
+只读无需配置执行模型。需要让执行者动手时，在**目标 Profile 自己的** `cordis.patch.yml` 中合并 [配置示例](profile-settings.example.yml) 的数组项，并填写 `executorProvider`（渠道 ID）和 `executorModel`（精确模型 ID），`executorEffort` 可留空。重启后生效。可选的 `handoffDir` 必须是该设备上可写的绝对目录。不要改克隆源码或已安装包，不把密钥写进配置。
+
+若已有 `lead-mode-runtime` 的 `config` 覆盖，请在已有条目中合并值，不重复添加；宿主会整体替换 `config`，需保留你已经设置的自定义阈值。空配置的补丁文件如仅有 `[]`，可替换为示例数组内容；其它无关配置保留。
+
+回滚时备份测试 Profile 设置，退出 DSH，运行 `dsh plugin --profile <测试配置名> remove dsh-lead-coordinator-mode`，只移除本包的设置条目，再重启。不删除测试文件或交接材料。
+
+模型切换说明：空闲时立即切换；运行中排队，等该 Lead 的运行状态回到空闲才切换（多条消息连续处理时不一定在每一条消息后切换）。排队状态不跨宿主重启。
 
 ## 验证方式
 

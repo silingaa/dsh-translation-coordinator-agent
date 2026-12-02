@@ -32,6 +32,22 @@ export async function run({modulesDir=process.env.DSH_MODULES_DIR,tempBase=tmpdi
     assert.equal(await realpath(loaded.layers[0].packageDir),await realpath(root));
     const rows=boot.composeEntries([...loaded.layers.map(layer=>layer.patches),loaded.patches]);
     assert(Array.isArray(rows)&&rows.some(row=>row.id==='preset-coordinator-translator'));
+    const example=path.join(root,'profile-settings.example.yml');
+    const profileSettings=boot.loadOverlayPatches('dsh',example);
+    assert.equal(profileSettings.length,1);
+    const runtime=profileSettings[0];
+    assert.equal(runtime.id,'lead-mode-runtime');
+    Object.assign(runtime.config,{executorProvider:'fixture-provider',executorModel:'fixture-model',handoffDir:path.join(temp,'handoffs')});
+    // YAML block accepts JSON (YAML 1.2). Use a real user patch file in the isolated Profile.
+    await writeFile(profileBase,JSON.stringify(profileSettings));
+    const layered=boot.loadProfileDirectory('dsh',temp,installAnchor);
+    const composed=boot.composeEntries([...layered.layers.map(layer=>layer.patches),layered.patches]);
+    assert.equal(composed.find(row=>row.id==='lead-mode-runtime').config.executorModel,'fixture-model');
+    assert.equal(composed.filter(row=>row.id==='lead-mode-runtime').length,1);
+    const coordinator=composed.find(row=>row.id==='preset-coordinator-lead');
+    assert.equal(coordinator.config.plugins.find(row=>row.id==='lead-tools').config.executorProvider,'');
+    assert.equal(coordinator.config.plugins.length,rows.find(row=>row.id===coordinator.id).config.plugins.length);
+    await writeFile(profileBase,'[]');
     await writeFile(profileManifest,JSON.stringify({private:true,dsh:{profile:{bundles:[]}}}));
     const rolledBack=boot.loadProfileDirectory('dsh',temp,installAnchor);
     assert.equal(rolledBack.layers.length,0,'removing the bundle unregisters all of its presets');

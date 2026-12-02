@@ -12,11 +12,12 @@ export const Config = schema.object({
 const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] };
 const secret = /((?:api[_-]?key|token|password|secret|authorization|cookie)\s*[:=]\s*)[^\s,;]+/ig;
 const scrub = (value, limit = 1200) => String(value ?? '').replace(secret, '$1[REDACTED]').slice(0, limit);
-function route(config) {
-  const provider = config.executorProvider.get().trim();
-  const model = config.executorModel.get().trim();
-  const reasoningEffort = config.executorEffort.get().trim();
-  if (!provider || !model) throw new Error('尚未配置执行模型。请在 lead-coordination-tools 设置中填写 executorProvider 和 executorModel；未派发执行者。');
+function route(ctx, config) {
+  const settings=ctx.get('leadCoordinatorProfileSettings')?.execution();
+  const {provider, model, reasoningEffort}=settings && (settings.provider || settings.model || settings.reasoningEffort)
+    ? settings
+    : {provider:config.executorProvider.get().trim(),model:config.executorModel.get().trim(),reasoningEffort:config.executorEffort.get().trim()};
+  if (!provider || !model) throw new Error('尚未配置执行模型。请在当前 Profile 的 lead-mode-runtime 配置中填写 executorProvider 和 executorModel；未派发执行者。');
   return {provider, model, ...(reasoningEffort ? {reasoningEffort} : {})};
 }
 async function dispatch(ctx, config, args, exec, kind) {
@@ -41,7 +42,7 @@ async function dispatch(ctx, config, args, exec, kind) {
   const children = await ctx.subagents.listChildren(exec.agent.id, exec.signal);
   const running = children.filter((child) => ctx.agents.get(child.id)?.status === 'running').length;
   if (running >= config.maxParallelSubagents.get()) throw new Error('lead parallel-subagent limit reached');
-  const agentOptions = route(config);
+  const agentOptions = route(ctx,config);
   await ctx.llm.resolveCallConfig(agentOptions, exec.signal);
   const agentPreset = 'lead-executor';
   const child = await ctx.subagents.startActivation({
@@ -92,8 +93,8 @@ export function apply(ctx,config){
   registerAdvisorTools(ctx,config);
   add({name:'lead_list_models',description:'List locally available models and advertised reasoning strengths.',parameters:{type:'object',properties:{}},output,async execute(){const providers=await ctx.llm.listProviders(),rows=[];for(const provider of providers)try{for(const model of await ctx.llm.listModels(provider.id))rows.push({provider:provider.id,model:model.id,name:model.name,reasoning:model.reasoning});}catch(error){rows.push({provider:provider.id,error:String(error?.message??error)});}return JSON.stringify(rows);}});
   add({ name: 'lead_capture_handoff', description: 'Write the lead-authored handoff and deterministic L1 event manifest.', parameters: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] }, output, async execute(args, exec) {
-    const dir = config.handoffDir.get().trim();
-    if (!path.isAbsolute(dir)) throw new Error('交接文件未写入：请先在 lead-coordination-tools 设置中填写 handoffDir 的绝对目录。');
+    const dir = ctx.get('leadCoordinatorProfileSettings')?.handoffDirectory() || config.handoffDir.get().trim();
+    if (!path.isAbsolute(dir)) throw new Error('交接文件未写入：请先在当前 Profile 的 lead-mode-runtime 配置中填写 handoffDir 的绝对目录。');
     const manifest = l1(exec.agent.session), now = new Date().toISOString(), stamp = now.replace(/[:.]/g, '-');
     const file = path.join(dir, 'lead-handoff-' + stamp + '-' + exec.agent.id.slice(-8) + '.md');
     const body = ['# Lead Handoff','','Old lead: ' + exec.agent.id,'Created: ' + now,'L1 event count: ' + manifest.eventCount,'L1 through seq: ' + manifest.throughSeq,'','## L2 handoff summary',scrub(args.summary,50000),'','## L1 mechanical manifest',JSON.stringify(manifest,null,2),''].join('\n');
