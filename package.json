@@ -36,6 +36,7 @@
     "candidate-isolation-test.mjs",
     "registry-scope-test.mjs",
     "README.md",
+    "ACCEPTANCE.md",
     "advisor-guard.js",
     "profile.package.example.json",
     "release-test.mjs"

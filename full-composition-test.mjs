@@ -366,6 +366,21 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const executionChild=live.find(agent=>agent.id===dispatched);
     assert(names(executionChild).includes('read')&&names(executionChild).includes('write'));
     assert(!names(executionChild).includes('subagent'));
+    phase='real filesystem tool roundtrip';
+    const inputFile=path.join(testRoot,'测试 输入.txt');
+    const outputFile=path.join(testRoot,'测试 输出.txt');
+    const signal=new AbortController().signal;
+    await fs.writeFile(inputFile,'第一行：alpha\n第二行：beta\n',{encoding:'utf8',flag:'wx'});
+    const readResult=await ctx.tools.get('read',reader).execute({file_path:inputFile,offset:2,limit:1},{agent:reader,signal});
+    assert.deepEqual(readResult.lines,[{number:2,text:'第二行：beta'}]);
+    assert.equal(readResult.totalLines,2);
+    const content='Executor 出力：beta\n';
+    await ctx.tools.get('write',executionChild).execute({file_path:outputFile,content},{agent:executionChild,signal});
+    assert.equal(await readFile(outputFile,'utf8'),content);
+    assert.equal(await readFile(inputFile,'utf8'),'第一行：alpha\n第二行：beta\n');
+    const readBack=await ctx.tools.get('read',reader).execute({file_path:outputFile},{agent:reader,signal});
+    assert.deepEqual(readBack.lines,[{number:1,text:content.trimEnd()}]);
+
     for(const child of live.filter(agent=>agent.session.header.agentPreset==='lead-coordinator-advisor')) {
       assert.deepEqual(names(child),[],'advisor must not expose inherited tools');
       assert(ctx.tools.checkGuards({agent:child,name:'write'}));
