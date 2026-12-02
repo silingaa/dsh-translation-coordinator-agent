@@ -1,0 +1,55 @@
+{
+  "name": "dsh-lead-coordinator-mode",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DSH Lead coordinator, Reader and Executor workflow bundle.",
+  "exports": {
+    ".": "./index.js",
+    "./parent-guard": "./parent-guard.js",
+    "./parent-tools": "./parent-tools.js",
+    "./lead-guard": "./lead-guard.js",
+    "./lead-tools": "./lead-tools.js",
+    "./lead-reader-tools": "./lead-reader-tools.js",
+    "./reader-guard": "./reader-guard.js",
+    "./lead-relay-tools": "./lead-relay-tools.js",
+    "./agent-tool-mask": "./agent-tool-mask.js",
+    "./advisor-change-tools": "./advisor-change-tools.js",
+    "./advisor-guard": "./advisor-guard.js"
+  },
+  "files": [
+    "index.js",
+    "advisor-change-tools.js",
+    "advisor-state.js",
+    "agent-tool-mask.js",
+    "isolation-policy.js",
+    "parent-guard.js",
+    "lead-guard.js",
+    "reader-guard.js",
+    "parent-tools.js",
+    "lead-tools.js",
+    "lead-reader-tools.js",
+    "lead-relay-tools.js",
+    "cordis.patch.yml",
+    "full-composition-test.mjs",
+    "mask-failure-test.mjs",
+    "candidate-isolation-test.mjs",
+    "registry-scope-test.mjs",
+    "README.md",
+    "advisor-guard.js",
+    "profile.package.example.json",
+    "release-test.mjs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "3.19.0"
+  },
+  "license": "UNLICENSED",
+  "scripts": {
+    "test": "node release-test.mjs"
+  }
+}
