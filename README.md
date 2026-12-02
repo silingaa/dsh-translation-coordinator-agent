@@ -2,6 +2,8 @@
 
 本项目采用 [MIT 许可证](LICENSE)，版权署名为 silingaa。包保持 `private: true`，防止误发布到 npm；请通过 GitHub 的安装包或源码安装。
 
+> **English summary** — A plugin for DSH (DeepSeek Harness) that adds a Lead coordinator with a read-only Reader and a write-capable Executor sub-agent, plus an optional advisor, behind a Chinese-language UI. Install it from the release asset or build it from source; see the installation section below.
+
 ## 三张图看懂
 
 图是给第一次用的人画的：只认蓝框里需要你点的那几步，其余都由系统自己跑。点击图片可放大。
