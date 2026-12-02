@@ -1,6 +1,6 @@
 # DSH Lead Coordinator Mode
 
-**本地发布候选，尚未公开，也未授予开源许可。** 对外发布前，由权利人选择许可证并确认允许公开。包保持 `private: true`，防止误发布到 npm。
+本项目采用 [MIT 许可证](LICENSE)，版权署名为 silingaa。包保持 `private: true`，防止误发布到 npm；请通过 GitHub 的安装包或源码安装。
 
 ## 适合什么任务
 
@@ -24,16 +24,16 @@
 ```powershell
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm pack --pack-destination dist
-$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.1.tgz').Path
+$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.2.tgz').Path
 dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 ```
 
-将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.1.tgz`。
+将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.2.tgz`。
 
 如果 `dsh` 不在 PATH，Windows Desktop 可使用安装目录中的命令包装器，例如：
 
 ```powershell
-& "D:/应用 安装/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd" plugin --profile <测试配置名> add "$Tgz"
+& "D:/应用 安装/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd" plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 ```
 
 新安装时 `add` 会登记依赖和 bundle；不要手改 `package.json` 的 `link:` 或复制包内预设补丁。升级时如果该包曾被移出 bundle 列表，或装过提供同名预设的旧本地版，先在测试配置中移除旧包，再安装新包。
@@ -52,7 +52,7 @@ dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 
 ## 验证方式
 
-已测试的宿主模块来自 Windows DSH Desktop `0.2.2-rc.1`；其他版本、平台和真正的图形界面会话还未验收。扩展依赖该宿主提供的 DSH 插件和子会话服务，不另启动服务。
+`0.1.1` 已在第二台 Windows 10 22H2 x64 设备的 DSH Desktop `0.2.2-rc.1` 中通过安装、主入口、取消、实读、实写及重启回滚验收。`0.1.2` 只更新许可证、包版本和文档，插件运行代码不变；不把该验收扩大到顾问、排队切模或其他宿主版本及平台。扩展依赖 DSH 提供的插件和子会话服务，不另启动服务。
 
 在能访问宿主模块的 Node/Electron 环境运行：
 
@@ -68,7 +68,7 @@ node release-test.mjs <宿主 node_modules 目录>
 
 ## 发布前检查
 
-- 确认权利人批准的许可证和版权声明。当前 `UNLICENSED` 明确表示没有授权，不是开源许可证。
+- 发布时让 [MIT 许可证](LICENSE) 随源码和安装包一同分发。
 - 检查发布提交及其历史和打包清单；不要推送内部维护仓库，也不要加入真实 Profile、会话档案或模型凭据。
 - 记录陌生设备的 DSH 版本、模型渠道是否可用、执行结果，以及回滚结果。
 

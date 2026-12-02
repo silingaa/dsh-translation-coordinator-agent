@@ -1,6 +1,6 @@
 {
   "name": "dsh-lead-coordinator-mode",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "DSH Lead coordinator, Reader and Executor workflow bundle.",
@@ -36,6 +36,7 @@
     "candidate-isolation-test.mjs",
     "registry-scope-test.mjs",
     "README.md",
+    "LICENSE",
     "ACCEPTANCE.md",
     "advisor-guard.js",
     "profile-settings.example.yml",
@@ -49,7 +50,7 @@
   "dependencies": {
     "@deepseek-ai/schemastery": "3.19.0"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "scripts": {
     "test": "node release-test.mjs"
   }
