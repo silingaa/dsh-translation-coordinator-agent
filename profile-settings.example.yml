@@ -5,7 +5,4 @@
     reportThresholds: [200000, 300000, 400000, 500000, 600000, 700000, 725000, 750000, 775000]
     handoffDraftFrom: 600000
     handoffTrigger: 750000
-    executorProvider: ''
-    executorModel: ''
-    executorEffort: ''
     handoffDir: ''

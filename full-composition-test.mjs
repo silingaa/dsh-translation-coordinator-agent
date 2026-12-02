@@ -44,8 +44,7 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const patch=installPatch;
     const coordinator = patch.flatMap(row=>row.insert??[]).find(row=>row.config?.id==='coordinator-lead');
     const routeConfig=coordinator.config.plugins.find(row=>row.id==='lead-tools').config;
-    assert.equal(routeConfig.executorProvider,'');
-    assert.equal(routeConfig.executorModel,'');
+    assert(!Object.hasOwn(routeConfig,'executorProvider'),'new bundle must not set an independent executor channel');
     // Reproduce the desktop restriction at the plugin activation boundary;
     // keep the real Registry and Cordis scope carrier/dispatch for event delivery.
     const wrappedParent=path.join(testRoot,'guarded-parent-tools.mjs');
@@ -165,15 +164,19 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const messages = [];
     const launched = [];
     let advisorActivationCount=0;
+    const {resolveChildAgentOptions}=await import(host('dsh-subagent'));
     const subagentService={
       getProvider: provider => {
         if(!['spawn','fork'].includes(provider)) throw new Error('unknown test subagent provider '+provider);
         return {id:provider,startActivation:async request=>subagentService.startActivation(request)};
       },
       startActivation: async request => {
-        launched.push({preset:request.request.agentPreset,options:request.request.agentOptions,parent:request.request.parent.id});
+        const {parent,agentOptions:overrides,agentPreset:preset}=request.request;
+        // Use the actual host resolver; only activation itself is mocked.
+        const options=preset==='lead-executor'?resolveChildAgentOptions(parent,overrides,2):overrides;
+        launched.push({preset,options,overridesPresent:Object.hasOwn(request.request,'agentOptions'),parent:parent.id});
         if(request.request.agentPreset==='lead-coordinator-advisor'&&advisorActivationCount++===0) throw new Error('simulated advisor activation failure');
-        const child={id:'child-'+(live.length+1),session:{header:{id:'child-'+(live.length+1),parentSession:request.request.parent.id,agentPreset:request.request.agentPreset}},status:'idle',model:{current:()=>child.selected??request.request.agentOptions,select:route=>{child.selected=route;}}};
+        const child={id:'child-'+(live.length+1),session:{header:{id:'child-'+(live.length+1),parentSession:request.request.parent.id,agentPreset:request.request.agentPreset}},status:'idle',model:{current:()=>child.selected??options,select:route=>{child.selected=route;}}};
         const scope=createScope(ctx,child); child.ctx=scope.ctx; scopes.push(scope); await reg.mount(child.ctx,request.request.agentPreset); live.push(child); await ctx.serial(scopeTarget(child,child),'agent/created',{agent:child}); return {childId:child.id};
       },
       listChildren: async parentId => live.filter(a=>a.session?.header?.parentSession===parentId).map(a=>({id:a.id,label:a.session.header.agentPreset})), sendMessage: async (target,from,payload) => (messages.push({target:target.id,from:from.id,text:payload[0].text}),'sent')
@@ -378,15 +381,33 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     await reg.register({id:'unconfigured-fixture',plugins:[{id:'lead-tools',name:import.meta.resolve('dsh-lead-coordinator-mode/lead-tools'),config:{executorProvider:' ',executorModel:'',handoffDir:''}}]});
     await reg.mount(unconfigured.ctx,'unconfigured-fixture');
     const attempted=launched.length;
-    await assert.rejects(()=>ctx.tools.get('lead_execute',unconfigured).execute({description:'no route',prompt:'not started'},{agent:unconfigured}),/尚未配置执行模型/);
     await assert.rejects(()=>ctx.tools.get('lead_capture_handoff',unconfigured).execute({summary:'not written'},{agent:unconfigured}),/未写入/);
     assert.equal(launched.length,attempted);
     const runtime=await import(url(path.join(localDir,'index.js')));
-    await ctx.plugin(runtime,{executorProvider:'test-provider',executorModel:'executor-model',executorEffort:'high',handoffDir:path.join(testRoot,'handoffs')});
-    const executorDispatch=ctx.tools.get('lead_execute',lead);
-    const dispatched=await executorDispatch.execute({description:'reader must not dispatch',prompt:'test'},{agent:lead,signal:new AbortController().signal});
+    await ctx.plugin(runtime,{executorProvider:'legacy-config-provider',executorModel:'legacy-config-model',executorEffort:'high',handoffDir:path.join(testRoot,'handoffs')});
+    const activeLead=live.find(agent=>agent.id===executorStarted.childId);
+    const inherited={provider:'effective-channel',model:'executor-model',reasoningEffort:'medium'};
+    activeLead.options={provider:'created-channel',model:'created-model',reasoningEffort:'high'};
+    activeLead.session.requestHeader=()=>({config:inherited});
+    activeLead.model.select({provider:'next-channel',model:'next-model',reasoningEffort:'high'});
+    const executorDispatch=ctx.tools.get('lead_execute',activeLead);
+    const dispatchExec={agent:activeLead,signal:new AbortController().signal};
+    const dispatched=await executorDispatch.execute({description:'inherit effective request route',prompt:'test'},dispatchExec);
     assert.equal(typeof dispatched,'string');
-    assert.deepEqual(launched.at(-1).options,{provider:'test-provider',model:'executor-model',reasoningEffort:'high'});
+    assert.equal(launched.at(-1).preset,'lead-executor');
+    assert.equal(launched.at(-1).overridesPresent,false,'execution tool must omit all route overrides');
+    assert.deepEqual(launched.at(-1).options,{...inherited,subagentDepth:2});
+    const switched={provider:'next-channel',model:'next-model'};
+    activeLead.session.requestHeader=()=>({config:switched});
+    await executorDispatch.execute({description:'inherit switched request',prompt:'test'},dispatchExec);
+    assert.deepEqual(launched.at(-1).options,{...switched,subagentDepth:2});
+    activeLead.session.requestHeader=()=>undefined;
+    await executorDispatch.execute({description:'inherit creation options',prompt:'test'},dispatchExec);
+    assert.deepEqual(launched.at(-1).options,{...activeLead.options,subagentDepth:2});
+    for(const call of launched.filter(x=>x.preset==='lead-coordinator-advisor')) {
+      assert.equal(call.overridesPresent,true,'advisor route remains explicitly user-selected');
+      assert.deepEqual(call.options,{provider:'test-provider',model:'advisor-model',reasoningEffort:'high'});
+    }
     const executionChild=live.find(agent=>agent.id===dispatched);
     assert(names(executionChild).includes('read')&&names(executionChild).includes('write'));
     assert(!names(executionChild).includes('subagent'));

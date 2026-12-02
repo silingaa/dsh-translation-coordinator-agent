@@ -45,7 +45,7 @@ export async function run({modulesDir=process.env.DSH_MODULES_DIR,tempBase=tmpdi
     assert.equal(composed.find(row=>row.id==='lead-mode-runtime').config.executorModel,'fixture-model');
     assert.equal(composed.filter(row=>row.id==='lead-mode-runtime').length,1);
     const coordinator=composed.find(row=>row.id==='preset-coordinator-lead');
-    assert.equal(coordinator.config.plugins.find(row=>row.id==='lead-tools').config.executorProvider,'');
+    assert(!Object.hasOwn(coordinator.config.plugins.find(row=>row.id==='lead-tools').config,'executorProvider'));
     assert.equal(coordinator.config.plugins.length,rows.find(row=>row.id===coordinator.id).config.plugins.length);
     await writeFile(profileBase,'[]');
     await writeFile(profileManifest,JSON.stringify({private:true,dsh:{profile:{bundles:[]}}}));

@@ -6,20 +6,13 @@ import { advisorSettings, advisorChangeLocks } from './advisor-state.js';
 export const name = 'lead-coordination-tools';
 export const inject = ['tools', 'subagents', 'agents', 'llm'];
 export const Config = schema.object({
+  // Accepted for older Profiles only. Execution always inherits the Lead route.
   executorProvider: schema.string().default('').volatile(), executorModel: schema.string().default('').volatile(), executorEffort: schema.string().default('').volatile(),
   maxParallelSubagents: schema.number().step(1).min(1).max(7).default(7).volatile(), handoffDir: schema.string().default('').volatile()
 });
 const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] };
 const secret = /((?:api[_-]?key|token|password|secret|authorization|cookie)\s*[:=]\s*)[^\s,;]+/ig;
 const scrub = (value, limit = 1200) => String(value ?? '').replace(secret, '$1[REDACTED]').slice(0, limit);
-function route(ctx, config) {
-  const settings=ctx.get('leadCoordinatorProfileSettings')?.execution();
-  const {provider, model, reasoningEffort}=settings && (settings.provider || settings.model || settings.reasoningEffort)
-    ? settings
-    : {provider:config.executorProvider.get().trim(),model:config.executorModel.get().trim(),reasoningEffort:config.executorEffort.get().trim()};
-  if (!provider || !model) throw new Error('尚未配置执行模型。请在当前 Profile 的 lead-mode-runtime 配置中填写 executorProvider 和 executorModel；未派发执行者。');
-  return {provider, model, ...(reasoningEffort ? {reasoningEffort} : {})};
-}
 async function dispatch(ctx, config, args, exec, kind) {
   if(kind!=='executor') {
     const settings=advisorSettings.get(exec.agent.id);
@@ -42,12 +35,12 @@ async function dispatch(ctx, config, args, exec, kind) {
   const children = await ctx.subagents.listChildren(exec.agent.id, exec.signal);
   const running = children.filter((child) => ctx.agents.get(child.id)?.status === 'running').length;
   if (running >= config.maxParallelSubagents.get()) throw new Error('lead parallel-subagent limit reached');
-  const agentOptions = route(ctx,config);
-  await ctx.llm.resolveCallConfig(agentOptions, exec.signal);
+  // The host uses the parent request header's resolved provider, model and
+  // effort. Do not pass agentOptions: they would override that inheritance.
   const agentPreset = 'lead-executor';
   const child = await ctx.subagents.startActivation({
     provider: 'spawn', label: args.description,
-    request: { prompt: [{ type: 'text', text: args.prompt }], parent: exec.agent, agentPreset, agentOptions, maxDepth: 2 },
+    request: { prompt: [{ type: 'text', text: args.prompt }], parent: exec.agent, agentPreset, maxDepth: 2 },
     signal: exec.signal, delivery: 'parent'
   });
   return child.childId;
@@ -89,7 +82,7 @@ export function applyReaderTools(ctx,config){registerAdvisorTools(ctx,config);}
 export function applyReader(ctx,config){registerAdvisorTools(ctx,config);const add=(definition)=>ctx.tools.register(definition);add({name:'lead_list_models',description:'List locally available models and advertised reasoning strengths.',parameters:{type:'object',properties:{}},output,async execute(){const providers=await ctx.llm.listProviders(),rows=[];for(const provider of providers)try{for(const model of await ctx.llm.listModels(provider.id))rows.push({provider:provider.id,model:model.id,name:model.name,reasoning:model.reasoning});}catch(error){rows.push({provider:provider.id,error:String(error?.message??error)});}return JSON.stringify(rows);}});}
 export function apply(ctx,config){
   const add=(definition)=>ctx.tools.register(definition);
-  add({name:'lead_execute',description:'Dispatch an execution task to the configured executor.',parameters:{type:'object',properties:{description:{type:'string'},prompt:{type:'string'}},required:['description','prompt']},output,execute:(args,exec)=>dispatch(ctx,config,args,exec,'executor')});
+  add({name:'lead_execute',description:'Dispatch an execution task using this Lead’s current request route.',parameters:{type:'object',properties:{description:{type:'string'},prompt:{type:'string'}},required:['description','prompt']},output,execute:(args,exec)=>dispatch(ctx,config,args,exec,'executor')});
   registerAdvisorTools(ctx,config);
   add({name:'lead_list_models',description:'List locally available models and advertised reasoning strengths.',parameters:{type:'object',properties:{}},output,async execute(){const providers=await ctx.llm.listProviders(),rows=[];for(const provider of providers)try{for(const model of await ctx.llm.listModels(provider.id))rows.push({provider:provider.id,model:model.id,name:model.name,reasoning:model.reasoning});}catch(error){rows.push({provider:provider.id,error:String(error?.message??error)});}return JSON.stringify(rows);}});
   add({ name: 'lead_capture_handoff', description: 'Write the lead-authored handoff and deterministic L1 event manifest.', parameters: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] }, output, async execute(args, exec) {

@@ -137,10 +137,6 @@
           - id: lead-tools
             name: 'dsh-lead-coordinator-mode/lead-tools'
             config:
-              # REQUIRED: execution route from this device's DSH model catalogue.
-              executorProvider: ''
-              executorModel: ''
-              executorEffort: ''
 
               maxParallelSubagents: 7
               handoffDir: '' # Set an absolute directory to enable handoff files.
@@ -157,7 +153,7 @@
             config:
               prefix: |
                 你是常驻 lead，拥有当前协调模式父窗口的规划、取舍、派发、验收和阶段汇报职责。
-                你不直接读写项目文件或运行命令；实际工作使用 lead_execute，并由本 Profile 中必填的执行模型路由创建执行者。缺少有效路由时停止并明确报告。
+                你不直接读写项目文件或运行命令；使用 lead_execute 派发。执行者继承你发起派发时的实际渠道、模型和推理强度。
                 lead_consult 仅使用用户授权的当前顾问模型，顾问子代理始终是 lead-coordinator-advisor 零工具身份。顾问失效时不得自动更换或重试；调用 lead_request_advisor_change 通知翻译层，等待用户选择更换顾问或停止使用，并确认新模型支持的推理强度。
                 你只向直接父代理（翻译层）沟通。子代理完成结果由宿主回报给你；需要主动进度时用 send_message 给直接父级。
                 任务拆分、证据验收和用户交互遵循 lead 规则。顾问不可用时每次都必须向翻译层请求用户确认是否更换或停用；不得自动改用备用模型，也不得让顾问代替你协调。

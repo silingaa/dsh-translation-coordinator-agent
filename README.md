@@ -60,7 +60,9 @@ dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 
 ### 每台设备独立配置
 
-只读无需配置执行模型。需要让执行者动手时，在**目标 Profile 自己的** `cordis.patch.yml` 中合并 [配置示例](profile-settings.example.yml) 的数组项，并填写 `executorProvider`（渠道 ID）和 `executorModel`（精确模型 ID），`executorEffort` 可留空。重启后生效。可选的 `handoffDir` 必须是该设备上可写的绝对目录。不要改克隆源码或已安装包，不把密钥写进配置。
+**未发布改动（不适用于 `v0.1.3` 安装包）**：执行者自动使用派发它的 Lead 在该轮实际使用的渠道、模型和推理强度，无需单独配置执行路由。旧的 `executorProvider`、`executorModel`、`executorEffort` 仍可留在配置中，但不再控制执行者的渠道或用量。请选择你允许用于执行任务的 Lead 渠道；已启动的执行者不会随 Lead 后续切模而改变，顾问路由仍独立选择。
+
+如需可选的交接落盘目录和通报阈值，在**目标 Profile 自己的** `cordis.patch.yml` 中合并 [配置示例](profile-settings.example.yml)。`handoffDir` 必须是该设备上可写的绝对目录。不要改克隆源码或已安装包，不把密钥写进配置。
 
 若已有 `lead-mode-runtime` 的 `config` 覆盖，请在已有条目中合并值，不重复添加；宿主会整体替换 `config`，需保留你已经设置的自定义阈值。空配置的补丁文件如仅有 `[]`，可替换为示例数组内容；其它无关配置保留。
 
