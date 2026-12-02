@@ -42,11 +42,11 @@
 ```powershell
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm pack --pack-destination dist
-$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.3.tgz').Path
+$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.4.tgz').Path
 dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 ```
 
-将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.3.tgz`。
+将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.4.tgz`。
 
 如果 `dsh` 不在 PATH，Windows Desktop 可使用安装目录中的命令包装器，例如：
 
@@ -60,7 +60,7 @@ dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 
 ### 每台设备独立配置
 
-**未发布改动（不适用于 `v0.1.3` 安装包）**：执行者自动使用派发它的 Lead 在该轮实际使用的渠道、模型和推理强度，无需单独配置执行路由。旧的 `executorProvider`、`executorModel`、`executorEffort` 仍可留在配置中，但不再控制执行者的渠道或用量。请选择你允许用于执行任务的 Lead 渠道；已启动的执行者不会随 Lead 后续切模而改变，顾问路由仍独立选择。
+**从 `v0.1.4` 起**：执行者自动使用派发它的 Lead 在该轮实际使用的渠道、模型和推理强度，无需单独配置执行路由。旧的 `executorProvider`、`executorModel`、`executorEffort` 仍可留在配置中，但不再控制执行者的渠道或用量。请选择你允许用于执行任务的 Lead 渠道；已启动的执行者不会随 Lead 后续切模而改变，顾问路由仍独立选择。
 
 如需可选的交接落盘目录和通报阈值，在**目标 Profile 自己的** `cordis.patch.yml` 中合并 [配置示例](profile-settings.example.yml)。`handoffDir` 必须是该设备上可写的绝对目录。不要改克隆源码或已安装包，不把密钥写进配置。
 
@@ -75,6 +75,8 @@ dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 `0.1.1` 已在第二台 Windows 10 22H2 x64 设备的 DSH Desktop `0.2.2-rc.1` 中通过安装、主入口、取消、实读、实写及重启回滚验收。`0.1.3` 只调整包元数据（`repository`、`peerDependencies`、`files`、`screenshots.json`）、版本号、锁文件和文档，运行代码与已验收的 `0.1.1` 完全相同；不把该验收扩大到顾问、排队切模或其他宿主版本及平台。扩展依赖 DSH 提供的插件和子会话服务，不另启动服务。
 
 `@deepseek-ai/schemastery` 改为 `peerDependencies`（`^3.18.1`），让 DSH 宿主或 Profile 提供兼容版本，避免插件强制携带第二份运行时。若宿主没有向插件暴露可解析的版本，pnpm 仍可能在 Profile 中自动补装该 peer；DSH Desktop `0.2.2-rc.1` 的临时配置实测补装了 `3.19.0`。
+
+`0.1.4` 增加执行路由继承。测试使用真实 DSH 子会话路由解析，核对旧执行路由和待切换模型都不会覆盖当前请求；模型调用仍使用模拟。
 
 在能访问宿主模块的 Node/Electron 环境运行：
 
