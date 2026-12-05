@@ -12,6 +12,31 @@ export const Config = schema.object({
 const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] };
 
 const PRESET_FOR_ROLE = { executor: 'coordinator-lead', reader: 'coordinator-lead-reader' };
+const LABEL_ROLE = { reader: '只读', executor: '执行' };
+const STANDARD_LEAD_LABEL = /^lead-([a-z]+)\[(只读|执行)\]$/;
+const leadStarts = new Map();
+
+function nextLeadLabel(children, role) {
+  // Reserve exact standard or legacy bare names; leave free-form labels alone.
+  let serial = '';
+  for (const {label} of children) {
+    const used = (STANDARD_LEAD_LABEL.exec(label ?? '') ?? /^lead-([a-z]+)$/.exec(label ?? ''))?.[1];
+    if (used && (used.length > serial.length || (used.length === serial.length && used > serial))) serial = used;
+  }
+  const lastNonZ = serial.search(/[^z]z*$/);
+  const next = lastNonZ < 0 ? 'a'.repeat(serial.length + 1)
+    : serial.slice(0, lastNonZ) + String.fromCharCode(serial.charCodeAt(lastNonZ) + 1) + 'a'.repeat(serial.length - lastNonZ - 1);
+  return 'lead-' + next + '[' + LABEL_ROLE[role] + ']';
+}
+
+async function serializeLeadStart(parentId, work) {
+  const turn = (leadStarts.get(parentId) ?? Promise.resolve()).then(work);
+  const tail = turn.catch(() => {});
+  leadStarts.set(parentId, tail);
+  try { return await turn; }
+  finally { if (leadStarts.get(parentId) === tail) leadStarts.delete(parentId); }
+}
+
 const ROLE_FOR_PRESET = {
   'coordinator-translator': 'translator',
   'coordinator-lead': 'executor',
@@ -203,23 +228,28 @@ export function apply(ctx, config) {
     },
     output,
     async execute(args, exec) {
-      const selection=userSelections.get(args.selection_id);
-      if(!selection || selection.parentId!==exec.agent.id) throw new Error('missing, expired, or foreign model selection; ask the user again with lead_choose_model');
-      if(Date.now()-selection.createdAt>10*60*1000){userSelections.delete(args.selection_id);throw new Error('model selection expired; ask the user again');}
-      const role=selection.role;
-      const preset=PRESET_FOR_ROLE[role];
-      const route=selection.route;
-      const routeId=selection.routeId;
-      await ctx.llm.resolveCallConfig(route, exec.signal);
-      userSelections.delete(args.selection_id);
-      const result = await ctx.subagents.startActivation({
-        provider: 'spawn', label: args.description,
-        request: { prompt: [{ type: 'text', text: args.prompt }], parent: exec.agent, agentPreset: preset, agentOptions: route, maxDepth: 2 },
-        signal: exec.signal, delivery: 'parent'
+      return serializeLeadStart(exec.agent.id, async () => {
+        const selection=userSelections.get(args.selection_id);
+        if(!selection || selection.parentId!==exec.agent.id) throw new Error('missing, expired, or foreign model selection; ask the user again with lead_choose_model');
+        if(Date.now()-selection.createdAt>10*60*1000){userSelections.delete(args.selection_id);throw new Error('model selection expired; ask the user again');}
+        const role=selection.role;
+        const preset=PRESET_FOR_ROLE[role];
+        const route=selection.route;
+        const routeId=selection.routeId;
+        await ctx.llm.resolveCallConfig(route, exec.signal);
+        const children = await ctx.subagents.listChildren(exec.agent.id, exec.signal);
+        exec.signal?.throwIfAborted();
+        const label = nextLeadLabel(children, role);
+        userSelections.delete(args.selection_id);
+        const result = await ctx.subagents.startActivation({
+          provider: 'spawn', label,
+          request: { prompt: [{ type: 'text', text: args.prompt }], parent: exec.agent, agentPreset: preset, agentOptions: route, maxDepth: 2 },
+          signal: exec.signal, delivery: 'parent'
+        });
+        advisorSettings.set(result.childId,advisorSettings.get('selection:'+args.selection_id)??selection.advisor);
+        advisorSettings.delete('selection:'+args.selection_id);
+        return JSON.stringify({ childId: result.childId, label, description:args.description, role, route: routeId, advisorEnabled:selection.advisor.enabled });
       });
-      advisorSettings.set(result.childId,advisorSettings.get('selection:'+args.selection_id)??selection.advisor);
-      advisorSettings.delete('selection:'+args.selection_id);
-      return JSON.stringify({ childId: result.childId, role, route: routeId, advisorEnabled:selection.advisor.enabled });
     }
   });
 
@@ -233,7 +263,9 @@ export function apply(ctx, config) {
       const rows = children.map((child) => {
         const agent = ctx.agents.get(child.id);
         const preset = agent?.session?.header?.agentPreset;
-        const role = preset === 'coordinator-lead-reader' ? 'reader' : preset === 'coordinator-lead' ? 'executor' : 'unknown';
+        const savedRole = agent === undefined ? STANDARD_LEAD_LABEL.exec(child.label ?? '')?.[2] : undefined;
+        const role = preset === 'coordinator-lead-reader' || savedRole === '只读' ? 'reader'
+          : preset === 'coordinator-lead' || savedRole === '执行' ? 'executor' : 'unknown';
         return {
           id: child.id,
           label: child.label,

@@ -93,7 +93,6 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const convert = row => {
       const result = { ...row };
       if (row.name === '@deepseek-ai/dsh-skill-filesystem') result.config = { ...(row.config ?? {}), dshHome:testRoot, watch:false };
-      if (row.group === true && row.id === 'compaction') return undefined;
       if (row.group === true) result.config = row.config.map(convert).filter(Boolean);
       else if (row.name.startsWith('@deepseek-ai/')) result.name = host(row.name.slice('@deepseek-ai/'.length));
       else if (row.name.startsWith(localPrefix)) {
@@ -106,8 +105,8 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
       return result;
     };
     const [{ Context }, { default: Loader, Group }, { default: SystemPrompt }, { default: Tools },
-      { default: Projections }, { default: Registry }, { default: SkillRegistry }, { default: LocalFileSystem }, { default: LocalJobRegistry }, { default: LlmRuntime }, { createScope, scopeTarget }] = await Promise.all(
-      ['cordis','cordis-plugin-loader','dsh-system-prompt','dsh-tools','dsh-session-projection','dsh-agent-preset-registry','dsh-skill','dsh-fs-local','dsh-jobs-local','dsh-llm','dsh-scope'].map(n => import(host(n))));
+      { default: Projections }, { default: Registry }, { default: SkillRegistry }, { default: LocalFileSystem }, { default: LocalJobRegistry }, { default: LlmRuntime }, { createScope, scopeTarget }, { default: CommandRuntime }] = await Promise.all(
+      ['cordis','cordis-plugin-loader','dsh-system-prompt','dsh-tools','dsh-session-projection','dsh-agent-preset-registry','dsh-skill','dsh-fs-local','dsh-jobs-local','dsh-llm','dsh-scope','dsh-commands'].map(n => import(host(n))));
     ctx = new Context(); ctx.baseUrl = url(testProfileBase);
     await ctx.plugin(Loader);
     ctx.loader.builtins.group = Group;
@@ -142,12 +141,13 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
       return {answers:[{id:question.id,selected:option?[option.label]:[]}]};
     }});
     for (const name of ['goals','compaction']) ctx.provide(name, {});
-    ctx.provide('tokenMeter',{estimateMessage:()=>0,contextPressure:()=>({pressureTokens:0,contextWindow:1000000})});
+    ctx.provide('tokenMeter',{estimateMessage:()=>0,measure:()=>({nodes:[]}),contextPressure:()=>({pressureTokens:0,contextWindow:1000000})});
     new LocalFileSystem(ctx,{cwd:profileCwd,diffBasisMaxBytes:1048576});
     new LocalJobRegistry(ctx,{maxConcurrentJobsPerOwner:4,retainBytes:65536,settledRetainBytes:65536,pumpPollMs:50});
     await ctx.plugin(SkillRegistry);
     ctx.provide('web', { searchReady: provider => provider === 'enabled', fetchReady: provider => provider === 'enabled' });
-    ctx.provide('commands', { register: () => () => {} });
+    await ctx.plugin(CommandRuntime);
+    ctx.provide('sessions', { flush: () => { throw new Error('empty history must not write a summary'); } });
     ctx.provide('subprocess', { spawn: async () => ({stdout:'',stderr:'',exitCode:0}), exec: async () => ({stdout:'',stderr:'',exitCode:0}) });
     ctx.provide('schedule', { deliveryLimits: () => ({ newSessionIntervalSeconds: 60 }) });
     const output = { schema: { type: 'string' }, render: () => [] };
@@ -164,6 +164,9 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const messages = [];
     const launched = [];
     let advisorActivationCount=0;
+    let rejectNextColdStart=false;
+    const catalogs=new Map();
+    const durableChildren=id=>{ if(!catalogs.has(id)) catalogs.set(id,[]); return catalogs.get(id); };
     const {resolveChildAgentOptions}=await import(host('dsh-subagent'));
     const subagentService={
       getProvider: provider => {
@@ -172,14 +175,15 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
       },
       startActivation: async request => {
         const {parent,agentOptions:overrides,agentPreset:preset}=request.request;
+        if(parent.id==='cold-parent'&&rejectNextColdStart){rejectNextColdStart=false;throw new Error('fixture activation failed');}
         // Use the actual host resolver; only activation itself is mocked.
         const options=preset==='lead-executor'?resolveChildAgentOptions(parent,overrides,2):overrides;
-        launched.push({preset,options,overridesPresent:Object.hasOwn(request.request,'agentOptions'),parent:parent.id});
+        launched.push({preset,label:request.label,options,overridesPresent:Object.hasOwn(request.request,'agentOptions'),parent:parent.id});
         if(request.request.agentPreset==='lead-coordinator-advisor'&&advisorActivationCount++===0) throw new Error('simulated advisor activation failure');
         const child={id:'child-'+(live.length+1),session:{header:{id:'child-'+(live.length+1),parentSession:request.request.parent.id,agentPreset:request.request.agentPreset}},status:'idle',model:{current:()=>child.selected??options,select:route=>{child.selected=route;}}};
-        const scope=createScope(ctx,child); child.ctx=scope.ctx; scopes.push(scope); await reg.mount(child.ctx,request.request.agentPreset); live.push(child); await ctx.serial(scopeTarget(child,child),'agent/created',{agent:child}); return {childId:child.id};
+        const scope=createScope(ctx,child); child.ctx=scope.ctx; scopes.push(scope); await reg.mount(child.ctx,request.request.agentPreset); live.push(child); durableChildren(parent.id).push({id:child.id,label:request.label}); await ctx.serial(scopeTarget(child,child),'agent/created',{agent:child}); return {childId:child.id};
       },
-      listChildren: async parentId => live.filter(a=>a.session?.header?.parentSession===parentId).map(a=>({id:a.id,label:a.session.header.agentPreset})), sendMessage: async (target,from,payload) => (messages.push({target:target.id,from:from.id,text:payload[0].text}),'sent')
+      listChildren: async parentId => [...durableChildren(parentId)], sendMessage: async (target,from,payload) => (messages.push({target:target.id,from:from.id,text:payload[0].text}),'sent')
     };
     ctx.provide('subagents',subagentService);
     await ctx.plugin(Registry, { default:'ordinary' });
@@ -213,6 +217,30 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     }
     const names = agent => ctx.tools.schemas(agent).map(t => t.name);
     const capabilityMap = [translator,lead,reader].map(agent=>[agent.id,new Set(names(agent))]);
+    const signalCommand=new AbortController().signal;
+    const commandEvents=[];
+    translator.session.append=(...args)=>commandEvents.push(args);
+    translator.runMaintenance=run=>run(signalCommand);
+    assert(ctx.commands.find(translator,'compact'),'translator registers real /compact');
+    assert(!ctx.commands.find(ordinary,'compact'),'no global command leakage');
+    assert(ctx.commands.find(reader,'compact'),'Reader retains its preexisting command');
+    assert.equal(reg.serviceFor(translator,'compaction').config.auto,false);
+    assert.equal(reg.serviceFor(reader,'compaction').config.auto,true);
+    assert.equal(reg.serviceFor(lead,'compaction').config.auto,true);
+    assert.equal(reg.serviceFor(translator,'toolResultPruner'),undefined);
+    assert(reg.serviceFor(reader,'toolResultPruner'));
+    for (const name of ['agent/pre-step','agent/request','agent/request-error']) {
+      const count=agent=>ctx.events.dispatch('waterfall',[scopeTarget(agent,agent),name]).length;
+      assert.equal(count(translator),count(ordinary),'translator registers no automatic '+name+' hook');
+      assert(count(reader)>count(ordinary),'Reader retains its preexisting '+name+' hook');
+    }
+    assert(!names(translator).includes('compact'),'compact is not a model tool');
+    const compactResult=await ctx.commands.execute(translator,'/compact',[],signalCommand);
+    assert.equal(compactResult.result.kind,'success');
+    assert.match(compactResult.result.text,/No compactable history/);
+    assert.deepEqual(commandEvents.map(([name])=>name),['command/run','command/done']);
+    translator.runMaintenance=()=>{throw new Error('busy fixture');};
+    assert.match((await ctx.commands.execute(translator,'/compact',[],signalCommand)).result.text,/not idle|unavailable/);
     const chooser=ctx.tools.get('lead_choose_model',translator);
     assert(!ctx.tools.schemas(translator).find(t=>t.name==='lead_choose_model').parameters.properties.role,'model cannot choose Reader vs Executor role');
     const startTool=ctx.tools.get('lead_start',translator);
@@ -235,6 +263,9 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     assert.deepEqual(questionCalls.slice(0,4).map(q=>q.questions[0].id),['lead-kind','lead-model','lead-effort','advisor-mode']);
     assert.equal(questionCalls.filter(q=>q.questions[0].id==='lead-kind').length,1,'reader creation asks task mode');
     const readerStarted=JSON.parse(await startTool.execute({description:'reader',prompt:'read-only',selection_id:readerChoice.selectionId},{agent:translator,signal:new AbortController().signal}));
+    assert.equal(readerStarted.label,'lead-a[只读]');
+    assert.equal(launched.at(-1).label,readerStarted.label);
+    assert.equal(readerStarted.description,'reader');
     phase='executor chooser';
     const executorChoice=JSON.parse(await chooser.execute({role:'executor'},{agent:translator,signal:new AbortController().signal,callId:'choose-executor'}));
     if(!executorChoice.selectionId) throw new Error('executor chooser failed: '+JSON.stringify({questionCount:questionCalls.length,last:questionCalls.at(-1),choice:executorChoice}));
@@ -252,6 +283,7 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     assert.deepEqual((effortQuestions[1].questions[0].options??[]).map(o=>o.label),['high']);
     assert.deepEqual((effortQuestions[0].questions[0].options??[]).map(o=>o.label),['medium','high'],'reader effort choices are model-specific');
     const executorStarted=JSON.parse(await startTool.execute({description:'executor lead',prompt:'coordinate',selection_id:executorChoice.selectionId},{agent:translator,signal:new AbortController().signal}));
+    assert.equal(executorStarted.label,'lead-b[执行]');
     phase='advisor chooser';
     const rawAdvisorChoice=await chooser.execute({role:'reader'},{agent:translator,signal:new AbortController().signal,callId:'choose-advisor-reader'});
     if(!String(rawAdvisorChoice).startsWith('{')) throw new Error('advisor chooser failed: '+String(rawAdvisorChoice)+'; questions='+JSON.stringify(questionCalls.map(q=>q.questions[0])));
@@ -263,6 +295,7 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     assert.deepEqual((advisorChooserQuestions.find(q=>q.questions[0].id==='advisor-effort').questions[0].options??[]).map(o=>o.label),['high']);
     assert.equal(advisorChoice.advisorEnabled,true);
     const advisorStarted=JSON.parse(await startTool.execute({description:'advisor reader',prompt:'consult',selection_id:advisorChoice.selectionId},{agent:translator,signal:new AbortController().signal}));
+    assert.equal(advisorStarted.label,'lead-c[只读]');
     const changeTool=ctx.tools.get('lead_change_advisor',translator);
     const qBefore=questionCalls.length;
     await assert.rejects(()=>changeTool.execute({lead_id:executorStarted.childId,consult_id:'fake',reason:'fake',description:'x',prompt:'x'},{agent:translator,signal:new AbortController().signal}),/direct child/);
@@ -482,6 +515,33 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
       assert.equal(mutationInvoked, true, 'toolSet does not pin a mutable execute function');
       assert.equal(mutatedResult.result.isError, false);
     } finally { mutable.execute = originalExecute; admitted.dispose(); }
+    // A remounted parent with only a durable catalog can recover the high-water label.
+    phase='cold and concurrent Lead labels';
+    const cold=make('cold-parent','coordinator-translator');
+    await reg.mount(cold.ctx,'coordinator-translator');
+    durableChildren(cold.id).push({id:'archived-z',label:'lead-z[执行]'},{id:'legacy',label:'old custom name lead-zz[执行]'});
+    const coldExec={agent:cold,signal:new AbortController().signal};
+    const coldChooser=ctx.tools.get('lead_choose_model',cold);
+    const coldStart=ctx.tools.get('lead_start',cold);
+    const one=JSON.parse(await coldChooser.execute({request_summary:'first'},coldExec));
+    const two=JSON.parse(await coldChooser.execute({request_summary:'second'},coldExec));
+    const results=await Promise.all([one,two].map(s=>coldStart.execute({selection_id:s.selectionId,description:'misleading [执行]',prompt:'test'},coldExec).then(JSON.parse)));
+    assert.deepEqual(results.map(r=>r.label),['lead-aa[只读]','lead-ab[只读]']);
+    assert.equal(durableChildren(cold.id)[0].label,'lead-z[执行]','prior catalog unchanged');
+    const saved=JSON.parse(await ctx.tools.get('lead_list',cold).execute({},coldExec));
+    assert(saved.some(row=>row.id==='archived-z'&&row.label==='lead-z[执行]'&&row.role==='executor'&&row.status==='inactive'));
+    assert(saved.some(row=>row.id==='legacy'&&row.role==='unknown'));
+    const fulfilled=await Promise.allSettled([one,two].map(s=>coldStart.execute({selection_id:s.selectionId,description:'retry spent choice',prompt:'test'},coldExec)));
+    assert(fulfilled.every(r=>r.status==='rejected'),'previously used selections cannot create duplicates');
+    durableChildren(cold.id).push({id:'legacy-bare',label:'lead-ac'});
+    const failedChoice=JSON.parse(await coldChooser.execute({request_summary:'fail'},coldExec));
+    const afterFailureChoice=JSON.parse(await coldChooser.execute({request_summary:'recover'},coldExec));
+    rejectNextColdStart=true;
+    const [failedStart,afterFailure]=await Promise.allSettled([failedChoice,afterFailureChoice].map(s=>coldStart.execute({selection_id:s.selectionId,description:'plain task',prompt:'test'},coldExec).then(JSON.parse)));
+    assert.equal(failedStart.status,'rejected');
+    assert.match(failedStart.reason.message,/fixture activation failed/);
+    assert.equal(afterFailure.status,'fulfilled');
+    assert.equal(afterFailure.value.label,'lead-ad[只读]','queue continues after failure and reserves existing bare legacy names');
     return {passed:true, readerCannotDispatch:true, executorCanDispatch:true, unpinnedRaceObserved:true, mutableDefinitionRaceObserved:true, relayMessages:messages.length, launched, inventories, tools:{translator:names(translator),lead:names(lead),reader:names(reader),ordinary:names(ordinary)}};
   } catch(error) {
     throw new Error('composition phase '+phase+': '+String(error)+'\n'+(error?.stack??''));

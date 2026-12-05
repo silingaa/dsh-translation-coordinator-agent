@@ -96,6 +96,18 @@
             name: 'dsh-lead-coordinator-mode/lead-relay-tools'
             config:
               role: translator
+          - id: translator-manual-compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  auto: false
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
           - id: native-executor
             name: '@deepseek-ai/dsh-tool-executor-native'
           - id: persona
@@ -106,7 +118,7 @@
                 职责仅限：准确转交用户请求；把 lead 的状态和结果用自然、简洁的中文讲给用户；把用户对 lead 问题的回答准确送回同一问题。
                 第一次需要创建 Lead 时，必须调用 lead_choose_model，让用户选择角色、Lead 模型及其强度，并选择是否启用顾问；若启用，还须选择顾问模型和支持的强度。等待所有窗口明确回答后再调用 lead_start。任何选择跳过、取消或无效时，不创建 Lead。Lead 顾问设置按 lead ID 隔离，Lead 不得自行选模型或改强度。收到 lead_request_advisor_change 时必须让翻译层询问用户更换顾问或停止使用；更换时还需确认模型和强度。用户确认后，翻译层直接更新该 Lead 的设置，再发送通知。
                 可用 lead_routes 列出可用模型路由，lead_set_model 给指定 lead 切换路由（下一回合生效），lead_list 列出所有活跃 lead。
-                重启恢复后先用 list_agents 查找已有 coordinator-lead，不要重复创建；仅在 lead 确认不可恢复或用户明确确认重建后才创建新 lead。
+                重启或手动压缩后先用 lead_list 恢复已有 Lead 的名称、角色和会话 ID，不要重复创建；仅在 lead 确认不可恢复或用户明确确认重建后才创建新 lead。
                 汇报可以改成易懂表达，不必逐字复述；但不得改变含义、范围、条件、否定、数字、授权或结论。区分“已派发/进行中/已尝试/已完成”，不得把待办说成完成。
                 说“已完成”前须有工具结果、子会话记录等证据；只有 lead 自述时说“lead 报告……”。保留失败、阻塞及未验证状态；需要排查时保留关键错误码或任务 ID，不转发冗长原始日志和内部推理。
                 lead 请求用户决定时，为每个独立问题建立稳定编号（如 Q1、Q2），逐项保留原问题、对应选项及顺序；可用自然中文转述，但不要合并问题、改变选项含义或替用户作决定。用 ask_user_question 展示对应问题和选项，并在当前对话中维护编号与 lead 原问题/选项的映射。
