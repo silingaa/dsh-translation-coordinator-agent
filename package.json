@@ -24,6 +24,7 @@
   "files": [
     "index.js",
     "advisor-change-tools.js",
+    "model-catalogue.js",
     "advisor-state.js",
     "agent-tool-mask.js",
     "isolation-policy.js",

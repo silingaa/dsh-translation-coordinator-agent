@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { advisorSettings, advisorChangeLocks } from './advisor-state.js';
+import { readModelCatalogue } from './model-catalogue.js';
 export const name = 'lead-coordination-tools';
 export const inject = ['tools', 'subagents', 'agents', 'llm'];
 export const Config = schema.object({
@@ -24,7 +25,7 @@ async function dispatch(ctx, config, args, exec, kind) {
     const consultId=args.consult_id??exec.callId;
     try {
       await ctx.llm.resolveCallConfig(desired,exec.signal);
-      const child=await ctx.subagents.startActivation({provider:'spawn',label:args.description,request:{prompt:[{type:'text',text:args.prompt}],parent:exec.agent,agentPreset:'lead-coordinator-advisor',agentOptions:desired,maxDepth:2},signal:exec.signal,delivery:'parent'});
+      const child=await ctx.subagents.startActivation({provider:'spawn',label:args.description,request:{prompt:[{type:'text',text:args.prompt}],parent:exec.agent,agentPreset:'lead-coordinator-advisor',agentOptions:{...desired,reasoningEffort:desired.reasoningEffort},maxDepth:2},signal:exec.signal,delivery:'parent'});
       return JSON.stringify({status:'dispatched',childId:child.childId,route:desired,consultId});
     } catch(error) {
       const unavailable={...settings,unavailable:{consultId,request:{description:args.description,prompt:args.prompt},reason:String(error?.message??error)}};
@@ -79,12 +80,12 @@ function registerAdvisorTools(ctx,config){
   add({name:'lead_request_advisor_change',description:'Notify parent translator of advisor failure and request user-confirmed replacement or disable.',parameters:{type:'object',properties:{consult_id:{type:'string'},reason:{type:'string'},description:{type:'string'},prompt:{type:'string'}},required:['consult_id','reason','description','prompt']},output,async execute(args,exec){const parent=ctx.agents.get(exec.agent.session?.header?.parentSession);if(!parent)return JSON.stringify({status:'parent_unavailable'});const settings=advisorSettings.get(exec.agent.id);if(settings)advisorSettings.set(exec.agent.id,{...settings,unavailable:{consultId:args.consult_id,request:{description:args.description,prompt:args.prompt},reason:args.reason}});advisorChangeLocks.add(exec.agent.id);await ctx.subagents.sendMessage(parent,exec.agent.id,[{type:'text',text:JSON.stringify({type:'advisor-change-request',lead_id:exec.agent.id,...args})}]);return JSON.stringify({status:'advisor_change_requested',consult_id:args.consult_id});}});
 }
 export function applyReaderTools(ctx,config){registerAdvisorTools(ctx,config);}
-export function applyReader(ctx,config){registerAdvisorTools(ctx,config);const add=(definition)=>ctx.tools.register(definition);add({name:'lead_list_models',description:'List locally available models and advertised reasoning strengths.',parameters:{type:'object',properties:{}},output,async execute(){const providers=await ctx.llm.listProviders(),rows=[];for(const provider of providers)try{for(const model of await ctx.llm.listModels(provider.id))rows.push({provider:provider.id,model:model.id,name:model.name,reasoning:model.reasoning});}catch(error){rows.push({provider:provider.id,error:String(error?.message??error)});}return JSON.stringify(rows);}});}
+export function applyReader(ctx,config){registerAdvisorTools(ctx,config);const add=(definition)=>ctx.tools.register(definition);add({name:'lead_list_models',description:'List locally available models and advertised reasoning strengths.',parameters:{type:'object',properties:{}},output,async execute(_args,exec){const rows=await readModelCatalogue(ctx.llm,exec?.signal);return JSON.stringify(rows.map(({provider,model,name,reasoning,catalogueError,detailError})=>({provider,model,name,reasoning,error:catalogueError??detailError})));}});}
 export function apply(ctx,config){
   const add=(definition)=>ctx.tools.register(definition);
   add({name:'lead_execute',description:'Dispatch an execution task using this Lead’s current request route.',parameters:{type:'object',properties:{description:{type:'string'},prompt:{type:'string'}},required:['description','prompt']},output,execute:(args,exec)=>dispatch(ctx,config,args,exec,'executor')});
   registerAdvisorTools(ctx,config);
-  add({name:'lead_list_models',description:'List locally available models and advertised reasoning strengths.',parameters:{type:'object',properties:{}},output,async execute(){const providers=await ctx.llm.listProviders(),rows=[];for(const provider of providers)try{for(const model of await ctx.llm.listModels(provider.id))rows.push({provider:provider.id,model:model.id,name:model.name,reasoning:model.reasoning});}catch(error){rows.push({provider:provider.id,error:String(error?.message??error)});}return JSON.stringify(rows);}});
+  add({name:'lead_list_models',description:'List locally available models and advertised reasoning strengths.',parameters:{type:'object',properties:{}},output,async execute(_args,exec){const rows=await readModelCatalogue(ctx.llm,exec?.signal);return JSON.stringify(rows.map(({provider,model,name,reasoning,catalogueError,detailError})=>({provider,model,name,reasoning,error:catalogueError??detailError})));}});
   add({ name: 'lead_capture_handoff', description: 'Write the lead-authored handoff and deterministic L1 event manifest.', parameters: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] }, output, async execute(args, exec) {
     const dir = ctx.get('leadCoordinatorProfileSettings')?.handoffDirectory() || config.handoffDir.get().trim();
     if (!path.isAbsolute(dir)) throw new Error('交接文件未写入：请先在当前 Profile 的 lead-mode-runtime 配置中填写 handoffDir 的绝对目录。');

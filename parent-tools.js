@@ -1,6 +1,7 @@
 import schema from '@deepseek-ai/schemastery';
 import { randomUUID } from 'node:crypto';
 import { advisorSettings } from './advisor-state.js';
+import { readModelCatalogue, usableModels, modelChoices, catalogueNotice } from './model-catalogue.js';
 
 export const name = 'lead-parent-tools';
 export const inject = ['tools', 'subagents', 'agents', 'agentPresets', 'llm', 'userQuestions'];
@@ -65,38 +66,18 @@ export function apply(ctx, config) {
     return questions.ask(request);
   }
 
-  const routes = async () => {
-    const providers = await ctx.llm.listProviders();
-    const rows = [];
-    for (const provider of providers) {
-      let models;
-      try { models = await ctx.llm.listModels(provider.id); }
-      catch (error) { rows.push({ provider:provider.id, catalogueError:String(error?.message ?? error) }); continue; }
-      for (const model of models) {
-        const efforts = model.reasoning?.efforts ?? [];
-        rows.push({
-          id: provider.id + '/' + model.id,
-          provider: provider.id,
-          model: model.id,
-          name: model.name,
-          reasoningEfforts: efforts.map((effort) => effort.id),
-          defaultEffort: model.reasoning?.defaultEffort
-        });
-      }
-    }
-    return rows;
-  };
+  const routes = signal => readModelCatalogue(ctx.llm,signal);
 
-  const pick = async (routeId) => {
+  const pick = async (routeId,signal) => {
     const wanted = routeId ?? '';
-    const rows = await routes();
-    const parts = wanted.split('/');
-    const providerId = parts.length > 1 ? parts.shift() : undefined;
-    const modelId = parts.join('/');
-    const selected = rows.find((route) => !route.catalogueError && (providerId === undefined ? route.model === modelId : route.provider === providerId && route.model === modelId));
-    if (selected === undefined) throw new Error('未知模型路线“' + wanted + '”；请先从 lead_routes 提供的本机列表选择。');
-    const reasoningEffort = selected.defaultEffort ?? selected.reasoningEfforts[0];
-    return { provider: selected.provider, model: selected.model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };
+    const rows = await routes(signal);
+    // Keep accepting an unqualified model ID for callers of the legacy tool.
+    const exact = rows.find(row=>row.id===wanted);
+    const selected = exact ?? (wanted.includes('/')?undefined:rows.find(row=>row.model===wanted));
+    if (selected?.detailError!==undefined) throw new Error('模型“'+wanted+'”的详情查询失败，请稍后重试。');
+    if (selected===undefined) throw new Error('未知模型路线“'+wanted+'”；请先从 lead_routes 提供的本机列表选择。');
+    // Switching a route without an explicit strength preserves the adapter default.
+    return {provider:selected.provider,model:selected.model};
   };
 
   const applyModel = async (agentId, route) => {
@@ -134,14 +115,14 @@ export function apply(ctx, config) {
     description: 'List every model advertised by configured local DSH providers as provider/model; only entries marked valid may be selected.',
     parameters: { type: 'object', properties: {}, required: [] },
     output,
-    async execute() {
+    async execute(_args,exec) {
       const rows = [];
-      for (const model of await routes()) {
-        if (model.catalogueError) { rows.push({...model,valid:false}); continue; }
+      for (const model of await routes(exec?.signal)) {
+        if (model.catalogueError!==undefined || model.detailError!==undefined) { rows.push({...model,valid:false}); continue; }
         let valid = true, reason;
         const reasoningEffort = model.defaultEffort ?? model.reasoningEfforts?.[0];
-        try { await ctx.llm.resolveCallConfig({provider:model.provider,model:model.model,...(reasoningEffort===undefined?{}:{reasoningEffort})}); }
-        catch (error) { valid = false; reason = String(error?.message ?? error); }
+        try { await ctx.llm.resolveCallConfig({provider:model.provider,model:model.model,...(reasoningEffort===undefined?{}:{reasoningEffort})},exec?.signal); }
+        catch (error) { exec?.signal?.throwIfAborted(); valid = false; reason = String(error?.message ?? error); }
         rows.push({...model,valid,...(reason===undefined?{}:{reason})});
       }
       return JSON.stringify(rows, null, 2);
@@ -159,22 +140,19 @@ export function apply(ctx, config) {
       const role=kind==='只读查看/搜索'?'reader':kind==='需要执行/修改'?'executor':undefined;
       if(!role)return '未收到工作方式选择，因此没有创建 Lead。';
       if(!Object.hasOwn(PRESET_FOR_ROLE,role)) throw new Error('Lead 角色无效。');
-      const models=[];
-      for(const model of await routes()){
-        if(model.catalogueError) continue;
-        const effort=model.defaultEffort??model.reasoningEfforts?.[0];
-        try{await ctx.llm.resolveCallConfig({provider:model.provider,model:model.model,...(effort===undefined?{}:{reasoningEffort:effort})});models.push(model);}catch{}
-      }
-      const choices=models.map(model=>({label:model.provider+'/'+model.model, description:model.name+'；'+(model.reasoningEfforts?.length?'支持强度：'+model.reasoningEfforts.join('、')+(model.reasoningEfforts.length===1?'（唯一可选）':''):'未公开强度，将使用适配器默认值：'+(model.defaultEffort??'未声明'))}));
-      if(choices.length===0) throw new Error('本机没有可用的模型。');
+      const catalogue=await routes(exec.signal);
+      const models=usableModels(catalogue);
+      const notice=catalogueNotice(catalogue);
+      const choices=modelChoices(models);
+      if(choices.length===0) throw new Error('本机没有可选的模型。'+notice);
       const callId='lead-model-'+randomUUID();
-      const answer=await askForChoice({agent:exec.agent,questions:[{id:'lead-model',header:'选择 Lead 模型',question:'为新建的'+(role==='reader'?'只读分析':'协调执行')+' Lead 选择模型。选项说明会列出支持的推理强度。',options:choices}],wait:{callId}});
+      const answer=await askForChoice({agent:exec.agent,questions:[{id:'lead-model',header:'选择 Lead 模型',question:'为新建的'+(role==='reader'?'只读分析':'协调执行')+' Lead 选择模型。选项说明会列出支持的推理强度。'+notice,options:choices}],wait:{callId}});
       const selected=answer.answers.find(item=>item.id==='lead-model');
       const modelId=selected?.selected?.[0];
       if(!selected || selected.selected.length!==1) return '未收到唯一的模型选择，因此没有创建 Lead。';
       if(!modelId || !choices.some(choice=>choice.label===modelId)) return '没有收到有效模型选择，因此没有创建 Lead。';
-      const selectedModel=models.find(model=>modelId===model.provider+'/'+model.model);
-      const route=await pick(modelId);
+      const selectedModel=models.find(model=>modelId===model.id);
+      const route={provider:selectedModel.provider,model:selectedModel.model};
       const supportedEfforts=selectedModel.reasoningEfforts??[];
       if(supportedEfforts.length===0){
         const defaults=selectedModel.defaultEffort;
@@ -197,16 +175,17 @@ export function apply(ctx, config) {
       if(!advisorSelection||advisorSelection.selected.length!==1)return '未收到顾问设置选择，因此没有创建 Lead。';
       let advisor={enabled:false,route:null};
       if(advisorSelection.selected[0]==='使用顾问'){
-        const advisorModels=models.map(model=>({label:model.provider+'/'+model.model,description:model.name+'；支持强度：'+(model.reasoningEfforts?.length?model.reasoningEfforts.join('、')+(model.reasoningEfforts.length===1?'（唯一可选）':''):'未公开，将使用适配器默认值：'+(model.defaultEffort??'未声明'))}));
-        const answer=await askForChoice({agent:exec.agent,questions:[{id:'advisor-model',header:'选择顾问模型',question:'为该 Lead 选择顾问模型。每个选项会说明支持的推理强度。',options:advisorModels}],wait:{callId:'advisor-model-'+randomUUID()}});
-        const chosen=answer.answers.find(item=>item.id==='advisor-model')?.selected?.[0];
-        const model=models.find(item=>item.provider+'/'+item.model===chosen);
+        const advisorModels=modelChoices(models);
+        const answer=await askForChoice({agent:exec.agent,questions:[{id:'advisor-model',header:'选择顾问模型',question:'为该 Lead 选择顾问模型。每个选项会说明支持的推理强度。'+notice,options:advisorModels}],wait:{callId:'advisor-model-'+randomUUID()}});
+        const chosen=answer.answers.find(item=>item.id==='advisor-model')?.selected??[];
+        const model=chosen.length===1?models.find(item=>item.id===chosen[0]):undefined;
         if(!model)return '未收到有效的顾问模型选择，因此没有创建 Lead。';
         const effort=await chooseEffort(model,exec.agent,askForChoice);
         if(effort.cancelled)return '未确认顾问的推理强度，因此没有创建 Lead。';
         advisor={enabled:true,route:{provider:model.provider,model:model.model,...(effort.value===undefined?{}:{reasoningEffort:effort.value})}};
         await ctx.llm.resolveCallConfig(advisor.route,exec.signal);
       } else if(advisorSelection.selected[0]!=='不使用顾问') return '顾问设置选项无效，因此没有创建 Lead。';
+      exec.signal?.throwIfAborted();
       const selectionId=randomUUID();
       advisorSettings.set('selection:'+selectionId,advisor);
       userSelections.set(selectionId,{role,routeId:modelId,route,advisor,createdAt:Date.now(),parentId:exec.agent.id});
@@ -241,9 +220,11 @@ export function apply(ctx, config) {
         exec.signal?.throwIfAborted();
         const label = nextLeadLabel(children, role);
         userSelections.delete(args.selection_id);
+        // An unspecified strength means adapter default, not an inherited parent override.
+        const agentOptions={...route,reasoningEffort:route.reasoningEffort};
         const result = await ctx.subagents.startActivation({
           provider: 'spawn', label,
-          request: { prompt: [{ type: 'text', text: args.prompt }], parent: exec.agent, agentPreset: preset, agentOptions: route, maxDepth: 2 },
+          request: { prompt: [{ type: 'text', text: args.prompt }], parent: exec.agent, agentPreset: preset, agentOptions, maxDepth: 2 },
           signal: exec.signal, delivery: 'parent'
         });
         advisorSettings.set(result.childId,advisorSettings.get('selection:'+args.selection_id)??selection.advisor);
@@ -287,7 +268,7 @@ export function apply(ctx, config) {
       const agent = ctx.agents.get(args.lead_id);
       const header=agent?.session?.header;
       if (!header || header.parentSession!==exec.agent.id || !Object.values(PRESET_FOR_ROLE).includes(header.agentPreset)) throw new Error('只能切换当前翻译层直接创建的 Lead。');
-      const route = await pick(args.route);
+      const route = await pick(args.route,exec.signal);
       await ctx.llm.resolveCallConfig(route,exec.signal);
       const current=agent.session?.header;
       if (ctx.agents.get(args.lead_id)!==agent || current?.parentSession!==exec.agent.id || !Object.values(PRESET_FOR_ROLE).includes(current?.agentPreset)) throw new Error('目标 Lead 已变更，未切换模型。');

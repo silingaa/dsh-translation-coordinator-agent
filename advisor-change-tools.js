@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { advisorSettings, advisorChangeLocks } from './advisor-state.js';
+import { readModelCatalogue, usableModels, modelChoices, catalogueNotice } from './model-catalogue.js';
 export const name='lead-advisor-change-tools';
 export const inject=['tools','agents','subagents','llm','userQuestions'];
 const output={schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]};
@@ -18,15 +19,31 @@ export function apply(ctx){
       const action=decision.answers.find(a=>a.id==='advisor-action')?.selected?.[0];if(!action)return '未收到明确选择。顾问保持锁定；用户可在之后再次请求更换。';
       let settings={enabled:false,route:null};
       if(action==='更换顾问'){
-        const rows=[];
-        for(const provider of await ctx.llm.listProviders())try{for(const model of await ctx.llm.listModels(provider.id)){const effort=model.reasoning?.defaultEffort??model.reasoning?.efforts?.[0]?.id;try{await ctx.llm.resolveCallConfig({provider:provider.id,model:model.id,...(effort===undefined?{}:{reasoningEffort:effort})});rows.push({provider:provider.id,id:provider.id+'/'+model.id,name:model.name,model});}catch{}}}catch{}
-        if(!rows.length)return '本机没有可验证的顾问模型。顾问保持锁定，未自动恢复旧路由。';
-        const answer=await ask(ctx,exec.agent,{id:'advisor-model',header:'选择新顾问',question:'为这个 Lead 选择新的顾问模型；每项会列出支持的推理强度。',options:rows.map(r=>{const efforts=(r.model.reasoning?.efforts??[]).map(e=>e.id);const fallback=r.model.reasoning?.defaultEffort;const note=efforts.length?'支持强度：'+efforts.join('、')+(efforts.length===1?'（唯一可选）':''):'未公开强度，将使用适配器默认值：'+(fallback??'未声明');return {label:r.id,description:r.name+'；'+note};})});
-        const id=answer.answers.find(a=>a.id==='advisor-model')?.selected?.[0];const selected=rows.find(r=>r.id===id);if(!selected)return '未选有效模型。顾问保持锁定，未自动恢复旧路由。';
-        let reasoningEffort=selected.model.reasoning?.defaultEffort;const efforts=(selected.model.reasoning?.efforts??[]).map(e=>e.id);
-        if(efforts.length>1){const strength=await ask(ctx,exec.agent,{id:'advisor-effort',header:'确认顾问推理强度',question:'选择 '+selected.id+' 支持的推理强度。',options:efforts.map(id=>({label:id,description:id===reasoningEffort?'适配器默认强度':'可用强度'}))});const value=strength.answers.find(a=>a.id==='advisor-effort')?.selected??[];if(value.length!==1||!efforts.includes(value[0]))return '未确认有效推理强度。顾问保持锁定，未自动恢复旧路由。';reasoningEffort=value[0];}else if(efforts.length===1)reasoningEffort=efforts[0];
-        const route={provider:selected.provider,model:selected.model.id,...(reasoningEffort===undefined?{}:{reasoningEffort})};await ctx.llm.resolveCallConfig(route,exec.signal);settings={enabled:true,route};
+        const catalogue=await readModelCatalogue(ctx.llm,exec.signal);
+        const rows=usableModels(catalogue);
+        const notice=catalogueNotice(catalogue);
+        if(!rows.length)return '本机没有可选的顾问模型。'+notice+'顾问保持锁定，未自动恢复旧路由。';
+        const answer=await ask(ctx,exec.agent,{id:'advisor-model',header:'选择新顾问',question:'为这个 Lead 选择新的顾问模型；每项会列出支持的推理强度。'+notice,options:modelChoices(rows)});
+        const ids=answer.answers.find(a=>a.id==='advisor-model')?.selected??[];
+        const selected=ids.length===1?rows.find(r=>r.id===ids[0]):undefined;
+        if(!selected)return '未选有效模型。顾问保持锁定，未自动恢复旧路由。';
+        const efforts=selected.reasoningEfforts;
+        let reasoningEffort=efforts[0];
+        if(efforts.length>1){
+          const strength=await ask(ctx,exec.agent,{id:'advisor-effort',header:'确认顾问推理强度',question:'选择 '+selected.id+' 支持的推理强度。',options:efforts.map(id=>({label:id,description:id===selected.defaultEffort?'适配器默认强度':'可用强度'}))});
+          const value=strength.answers.find(a=>a.id==='advisor-effort')?.selected??[];
+          if(value.length!==1||!efforts.includes(value[0]))return '未确认有效推理强度。顾问保持锁定，未自动恢复旧路由。';
+          reasoningEffort=value[0];
+        }else if(efforts.length===0){
+          const strength=await ask(ctx,exec.agent,{id:'advisor-effort-default',header:'确认顾问推理强度',question:'此模型未声明可选强度，是否使用适配器默认值？',options:[{label:'确认使用默认值',description:'按适配器设置继续。'},{label:'取消',description:'不更换顾问。'}]});
+          const value=strength.answers.find(a=>a.id==='advisor-effort-default')?.selected??[];
+          if(value.length!==1||value[0]!=='确认使用默认值')return '未确认使用默认强度，顾问保持原状。';
+        }
+        const route={provider:selected.provider,model:selected.model,...(reasoningEffort===undefined?{}:{reasoningEffort})};
+        await ctx.llm.resolveCallConfig(route,exec.signal);
+        settings={enabled:true,route};
       }else if(action!=='不再使用顾问')return '无效选择，顾问保持原状。';
+      exec.signal?.throwIfAborted();
       advisorSettings.set(lead.id,settings);
       committed=true;
       await ctx.subagents.sendMessage(lead,exec.agent.id,[{type:'text',text:JSON.stringify({type:'advisor-change-approved',consult_id:args.consult_id,enabled:settings.enabled})}]);

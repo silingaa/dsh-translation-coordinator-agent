@@ -115,6 +115,7 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     ctx.provide('agents', { list: () => live, get: id => live.find(a => a.id === id) });
     const questionCalls=[];
     let changeMode=false;
+    let testModel, testAdvisorModel, testEffort;
     let skipQuestionId;
     ctx.provide('userQuestions', { ask: async request => {
       questionCalls.push(request);
@@ -126,16 +127,17 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
       if(question.id==='advisor-mode'){const enable=questionCalls.filter(q=>q.questions[0].id==='advisor-mode').length===3;const label=enable?'使用顾问':'不使用顾问';return {answers:[{id:question.id,selected:[label]}]};}
       if(question.id==='lead-kind'){const n=questionCalls.filter(q=>q.questions[0].id==='lead-kind').length;return {answers:[{id:question.id,selected:[n===2?'需要执行/修改':'只读查看/搜索']}]};}
       if(question.id==='advisor-action')return {answers:[{id:question.id,selected:[changeMode?'更换顾问':'不再使用顾问']}]};
-      if(question.id==='advisor-model') return {answers:[{id:question.id,selected:['test-provider/advisor-model']}]};
+      if(question.id==='advisor-model') return {answers:[{id:question.id,selected:[testAdvisorModel??'test-provider/advisor-model']}]};
       if(question.id==='lead-model'){
         const leadChoiceCount=questionCalls.filter(q=>q.questions[0].id==='lead-model').length;
-        const target=leadChoiceCount===2?'test-provider/executor-model':'test-provider/reader-model';
+        const target=testModel??(leadChoiceCount===2?'test-provider/executor-model':'test-provider/reader-model');
         const option=question.options.find(item=>item.label===target);
         return {answers:[{id:question.id,selected:option?[option.label]:[]}]};
       }
       if(question.id==='lead-effort-default'||question.id==='advisor-effort-default')return {answers:[{id:question.id,selected:['确认使用默认值']}]};
       if(question.id==='lead-effort'||question.id==='advisor-effort'){ if(!question.options?.length)return {answers:[{id:question.id,selected:[]}]}; }
       if(!question.options?.length) return {answers:[{id:question.id,selected:[]}]};
+      if(testEffort && ['lead-effort','advisor-effort'].includes(question.id))return {answers:[{id:question.id,selected:[testEffort]}]};
       if(!question.options.some(o=>o.label==='medium'||o.label==='high')) return {answers:[{id:question.id,selected:[]}]};
       const option=question.options.find(item=>item.label===(question.options.some(o=>o.label==='medium')?'medium':question.options.find(o=>o.label==='high')?.label));
       return {answers:[{id:question.id,selected:option?[option.label]:[]}]};
@@ -153,13 +155,31 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const output = { schema: { type: 'string' }, render: () => [] };
     ctx.tools.register({ name:'pwsh', description:'inherited sentinel', parameters:{type:'object',properties:{}}, output, execute:() => '' });
     let onResolveCallConfig;
-    ctx.provide('llm', {
-      resolveCallConfig: async route => { onResolveCallConfig?.(); return route; },
-      listProviders: async () => [{id:'test-provider'},{id:'hidden-provider'}],
-      listModels: async provider => {
-        if(provider!=='test-provider') throw new Error('test provider catalogue unavailable');
-        return ['reader-model','executor-model','advisor-model','alternate-model'].map(id=>({provider,id,name:id,reasoning:{efforts:(id==='reader-model'?['medium','high']:['high']).map(id=>({id})),defaultEffort:id==='reader-model'?'medium':'high'}}));
+    let onModelInfo;
+    const runtimeCtx=new Context();
+    ctx.effect(()=>()=>runtimeCtx.fiber.dispose(),'catalogue fixture');
+    const realLlm=new LlmRuntime(runtimeCtx);
+    const ids=['reader-model','executor-model','advisor-model','alternate-model','default-model','broken-model'];
+    realLlm.registerAdapter(['test-provider','second-provider','hidden-provider'],{
+      providerInfo:id=>({id,name:id}),providerRetryPolicy:()=>undefined,
+      listModels:async provider=>{
+        if(provider==='hidden-provider')throw new Error('test provider catalogue unavailable');
+        return (provider==='test-provider'?ids:['reader-model']).map(id=>({provider,id,name:id}));
+      },
+      resolveModel:async (provider,id,signal)=>{
+        onModelInfo?.(provider,id,signal);
+        signal?.throwIfAborted();
+        if(id==='broken-model')throw new Error('test model detail unavailable');
+        if(id==='default-model')return {provider,id,name:id};
+        const strengths=provider==='second-provider'?['low']:id==='reader-model'?['medium','high']:['high'];
+        return {provider,id,name:id,reasoning:{efforts:strengths.map(x=>({id:x,name:x})),...(provider==='second-provider'?{}:{defaultEffort:strengths[0]})}};
       }
+    });
+    ctx.provide('llm', {
+      resolveCallConfig: (route,signal) => { onResolveCallConfig?.(); return realLlm.resolveCallConfig(route,signal); },
+      listProviders:()=>realLlm.listProviders(),
+      listModels:provider=>realLlm.listModels(provider),
+      resolveModelInfo:(provider,id,signal)=>realLlm.resolveModelInfo(provider,id,signal)
     });
     const messages = [];
     const launched = [];
@@ -254,7 +274,14 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     assert(routes.some(r=>r.id==='test-provider/alternate-model'&&r.valid),'configured provider model is available');
     assert(routes.some(r=>r.id==='test-provider/advisor-model'&&r.valid));
     assert(routes.some(r=>r.provider==='hidden-provider'&&r.catalogueError),'provider failures must be visible, never silently omitted');
-    assert.equal(routes.filter(r=>!r.catalogueError).length,4,'catalog lists every advertised registered model');
+    assert.equal(routes.filter(r=>r.valid).length,6);
+    assert.deepEqual(routes.find(r=>r.id==='test-provider/reader-model').reasoningEfforts,['medium','high']);
+    assert.deepEqual(routes.find(r=>r.id==='second-provider/reader-model').reasoningEfforts,['low']);
+    assert.deepEqual(routes.find(r=>r.id==='test-provider/default-model').reasoningEfforts,[]);
+    const broken=routes.find(r=>r.id==='test-provider/broken-model');
+    assert.equal(broken.valid,false);
+    assert.match(broken.detailError,/detail unavailable/);
+    assert(!Object.hasOwn(broken,'reasoningEfforts'));
     phase='reader chooser';
     const rawReaderChoice=await chooser.execute({role:'reader'},{agent:translator,signal:new AbortController().signal,callId:'choose-reader'});
     if(!String(rawReaderChoice).startsWith('{')) throw new Error('reader chooser failed: '+String(rawReaderChoice)+'; questions='+JSON.stringify(questionCalls.map(q=>q.questions[0])));
@@ -321,7 +348,7 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const changed=await changeTool.execute({lead_id:advisorStarted.childId,consult_id:'consult-1',reason:'provider unavailable',description:'review',prompt:'original request'},{agent:translator,signal:new AbortController().signal});
     assert.match(changed,/更换顾问/);
     assert.deepEqual(questionCalls.slice(-2).map(q=>q.questions[0].id),['advisor-action','advisor-model']);
-    assert.match(questionCalls.at(-1).questions[0].options[3].description,/唯一可选/,'single supported advisor strength is visible on model option');
+    assert.match(questionCalls.at(-1).questions[0].options.find(x=>x.label==='test-provider/advisor-model').description,/唯一可选/,'single supported advisor strength is visible on model option');
     assert.equal(advisorSettings.get(advisorStarted.childId).route.model,'advisor-model');
     assert.equal(advisorSettings.get(advisorStarted.childId).route.reasoningEffort,'high');
     const retryRaw=await consult.execute({description:'review',prompt:'original request',consult_id:'consult-1'},{agent:advisorLead,signal:new AbortController().signal,callId:'consult-call-3'});
@@ -515,6 +542,49 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
       assert.equal(mutationInvoked, true, 'toolSet does not pin a mutable execute function');
       assert.equal(mutatedResult.result.isError, false);
     } finally { mutable.execute = originalExecute; admitted.dispose(); }
+    phase='capability selection edges';
+    const readable=JSON.parse(await ctx.tools.get('lead_list_models',reader).execute({},{agent:reader,signal}));
+    assert.deepEqual(readable.find(r=>r.model==='reader-model'&&r.provider==='test-provider').reasoning.efforts.map(x=>x.id),['medium','high']);
+    assert.match(readable.find(r=>r.model==='broken-model').error,/detail unavailable/);
+    testModel='second-provider/reader-model'; testEffort='low';
+    const detailCounts=new Map();
+    onModelInfo=(p,m)=>{const id=p+'/'+m;detailCounts.set(id,(detailCounts.get(id)??0)+1);};
+    const alternate=JSON.parse(await chooser.execute({request_summary:'distinct channel'},{agent:translator,signal}));
+    onModelInfo=undefined;
+    assert.equal(alternate.reasoningEffort,'low');
+    assert.equal(detailCounts.get('test-provider/reader-model'),1,'no second catalogue pass');
+    assert.equal(detailCounts.get('second-provider/reader-model'),2,'one detail lookup plus final validation');
+    const choicesForAlternate=questionCalls.filter(q=>q.questions[0].id==='lead-model').at(-1).questions[0];
+    assert.match(choicesForAlternate.question,/模型的详情查询失败/);
+    assert(!choicesForAlternate.options.some(o=>o.label==='test-provider/broken-model'));
+    testEffort=undefined;
+    testModel='test-provider/default-model';
+    const defaultChoice=JSON.parse(await chooser.execute({request_summary:'adapter default'},{agent:translator,signal}));
+    assert.equal(defaultChoice.reasoningEffort,null);
+    translator.options={provider:'test-provider',model:'default-model',reasoningEffort:'parent-only'};
+    translator.session.requestHeader=()=>undefined;
+    await startTool.execute({selection_id:defaultChoice.selectionId,description:'default',prompt:'test'},{agent:translator,signal});
+    assert.equal(resolveChildAgentOptions(translator,launched.at(-1).options,1).reasoningEffort,undefined,'parent strength does not override adapter default');
+    testModel=undefined;
+    const abortDetails=new AbortController();
+    const beforeAbort=launched.length;
+    onModelInfo=(p,m,received)=>{assert(received); abortDetails.abort(); assert(received.aborted);};
+    await assert.rejects(()=>chooser.execute({request_summary:'cancel lookup'},{agent:translator,signal:abortDetails.signal}),{name:'AbortError'});
+    onModelInfo=undefined;
+    assert.equal(launched.length,beforeAbort);
+    const {readModelCatalogue}=await import('./model-catalogue.js');
+    const parked=new Promise(()=>{});
+    const keepAlive=setTimeout(()=>{},500);
+    try {
+      const partial=await readModelCatalogue({
+        listProviders:()=>[{id:'slow'},{id:'healthy'}],
+        listModels:p=>p==='slow'?parked:[{id:'ready',name:'Ready'},{id:'slow-detail',name:'Slow detail'}],
+        resolveModelInfo:(_p,id)=>id==='slow-detail'?parked:{}
+      },undefined,{timeoutMs:65,listTimeoutMs:15});
+      assert.match(partial[0].catalogueError,/timeout|timed out/i);
+      assert.deepEqual(partial[1].reasoningEfforts,[]);
+      assert.match(partial[2].detailError,/timeout|timed out/i);
+    } finally { clearTimeout(keepAlive); }
     // A remounted parent with only a durable catalog can recover the high-water label.
     phase='cold and concurrent Lead labels';
     const cold=make('cold-parent','coordinator-translator');
