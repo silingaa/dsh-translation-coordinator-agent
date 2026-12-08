@@ -31,7 +31,7 @@
 
 带「内部子角色」提示的模式不要在主窗口单独选。消息成功转交不代表工作已经完成，执行者应回报实际结果和阻塞。
 
-**当前源码中的新功能（`v0.1.4` 安装包不含）**：新建 Lead 按同一父窗口顺序显示为 `lead-a[只读]`、`lead-b[执行]` 等，过 `z` 后接 `aa`。正常重启后会从已记录的最大编号往下分配，旧会话的名称不改。任务说明仍单独保留；名称不参与消息投递或权限判定。编号由同一个 DSH 宿主中的插件实例协调；不要用多个独立进程同时写同一个父会话。未加载的 Lead 可从标准名称恢复角色提示，这只是展示。
+**从 `v0.1.5` 起**：新建 Lead 按同一父窗口顺序显示为 `lead-a[只读]`、`lead-b[执行]` 等，过 `z` 后接 `aa`。正常重启后会从已记录的最大编号往下分配，旧会话的名称不改。任务说明仍单独保留；名称不参与消息投递或权限判定。编号由同一个 DSH 宿主中的插件实例协调；不要用多个独立进程同时写同一个父会话。未加载的 Lead 可从标准名称恢复角色提示，这只是展示。
 
 父窗口可在空闲时由用户输入 `/compact` 压缩自己的历史。不会自动压缩，也不会增加模型可调用的文件、命令或压缩工具。压缩需要可用模型生成摘要。压缩或重启后用 `lead_list` 恢复已有 Lead 的名称、角色和会话 ID。
 
@@ -48,11 +48,11 @@
 ```powershell
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm pack --pack-destination dist
-$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.4.tgz').Path
+$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.5.tgz').Path
 dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 ```
 
-将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.4.tgz`。
+将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.5.tgz`。
 
 如果 `dsh` 不在 PATH，Windows Desktop 可使用安装目录中的命令包装器，例如：
 
