@@ -37,7 +37,7 @@
 
 新建 Lead 和选择顾问时，强度档位及默认值来自 DSH 的模型详情，与原生模型选择器使用相同来源。详情查询失败会提示并暂不列出对应模型；已经运行的 Lead 不会被重新设档。执行单元继续继承派发它的 Lead 的实际档位。
 
-**当前源码**：翻译层和只读 Lead 均可用 `skill` 发现并加载可用技能。技能目录只提供简介，按需加载才会读取正文。项目技能按会话工作目录发现，用户级技能也可能出现在目录中。技能指引不授予额外工具权限，也不替代用户对执行任务的授权。此项改动尚未包含在 `v0.1.5` 安装包中。
+**从 `v0.1.6` 起**：翻译层和只读 Lead 均可用 `skill` 发现并加载可用技能。技能目录只提供简介，按需加载才会读取正文。项目技能按会话工作目录发现，用户级技能也可能出现在目录中。技能指引不授予额外工具权限，也不替代用户对执行任务的授权。
 
 ## 安装到测试 Profile
 
@@ -50,11 +50,11 @@
 ```powershell
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm pack --pack-destination dist
-$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.5.tgz').Path
+$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.6.tgz').Path
 dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 ```
 
-将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.5.tgz`。
+将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.6.tgz`。
 
 如果 `dsh` 不在 PATH，Windows Desktop 可使用安装目录中的命令包装器，例如：
 
