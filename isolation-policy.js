@@ -6,7 +6,7 @@ export const ROLE_TOOLS = Object.freeze({
     'lead_choose_model', 'lead_start', 'lead_routes', 'lead_list', 'lead_set_model', 'lead_change_advisor', 'lead_send',
     'list_agents', 'send_message', 'interrupt_agent',
     'ask_user_question', 'schedule_create', 'schedule_list', 'schedule_view',
-    'schedule_edit', 'get_goal', 'create_goal', 'update_goal'
+    'schedule_edit', 'get_goal', 'create_goal', 'update_goal', 'skill'
   ]),
   'coordinator-lead': Object.freeze([
     'lead_execute', 'lead_consult', 'lead_list_models',
@@ -15,7 +15,7 @@ export const ROLE_TOOLS = Object.freeze({
   ]),
   'coordinator-lead-reader': Object.freeze([
     'read', 'glob', 'grep', 'lead_consult', 'lead_request_advisor_change',
-    'lead_list_models', 'lead_send', 'list_agents', 'send_message', 'web_search'
+    'lead_list_models', 'lead_send', 'list_agents', 'send_message', 'web_search', 'skill'
   ])
 });
 

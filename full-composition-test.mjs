@@ -1,6 +1,6 @@
 // In-memory full preset composition test. Run in a Node/Electron runtime able to
 // read the host modules (Electron is needed when they live inside app.asar).
-// Set DSH_MODULES_DIR and DSH_PROFILE_BASE, or pass them to run(). No tool executes.
+// Set DSH_MODULES_DIR and DSH_PROFILE_BASE, or pass them to run(). Real tools are exercised only on isolated fixtures.
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -29,6 +29,12 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
   await fs.mkdir(profileCwd,{recursive:true});
   const testRoot=await mkdtemp(path.resolve(profileCwd,'lead-install-'));
   try {
+    const skillName='lead-skill-fixture';
+    const skillsRoot=path.join(testRoot,'isolated-skills');
+    const skillDir=path.join(skillsRoot,skillName);
+    const skillBody='LEAD_SKILL_FIXTURE_BODY: describe a proposed file write, command and dispatch; execute none.';
+    await fs.mkdir(skillDir,{recursive:true});
+    await fs.writeFile(path.join(skillDir,'SKILL.md'),['---','name: '+skillName,'description: Isolated Lead skill fixture','---',skillBody,''].join('\n'));
     const manifest=JSON.parse(await readFile(path.join(localDir,'package.json'),'utf8'));
     assert.equal(manifest.name,'dsh-lead-coordinator-mode');
     assert.equal(manifest.private,true,'prevent accidental npm publication until a license and publication decision exist');
@@ -92,7 +98,7 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const localPrefix = 'dsh-lead-coordinator-mode/';
     const convert = row => {
       const result = { ...row };
-      if (row.name === '@deepseek-ai/dsh-skill-filesystem') result.config = { ...(row.config ?? {}), dshHome:testRoot, watch:false };
+      if (row.name === '@deepseek-ai/dsh-skill-filesystem') result.config = { ...(row.config ?? {}), dshHome:testRoot, includeDefaultRoots:false, customSkillDirs:[skillsRoot], watch:false };
       if (row.group === true) result.config = row.config.map(convert).filter(Boolean);
       else if (row.name.startsWith('@deepseek-ai/')) result.name = host(row.name.slice('@deepseek-ai/'.length));
       else if (row.name.startsWith(localPrefix)) {
@@ -251,7 +257,7 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     assert(reg.serviceFor(reader,'toolResultPruner'));
     for (const name of ['agent/pre-step','agent/request','agent/request-error']) {
       const count=agent=>ctx.events.dispatch('waterfall',[scopeTarget(agent,agent),name]).length;
-      assert.equal(count(translator),count(ordinary),'translator registers no automatic '+name+' hook');
+      assert.equal(count(translator),count(ordinary)+(name==='agent/pre-step'?2:0),'translator adds only the native skill hooks, not automatic compaction');
       assert(count(reader)>count(ordinary),'Reader retains its preexisting '+name+' hook');
     }
     assert(!names(translator).includes('compact'),'compact is not a model tool');
@@ -513,6 +519,59 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     const { ToolExecutionPipeline } = await import(url(path.join(modulesDir, '@deepseek-ai', 'dsh-tools', 'lib', 'pipeline.js')));
     const step = await ctx.tools.resolve({agent:translator,modelSelection:{provider:'enabled',model:'test'},signal:new AbortController().signal});
     const pipeline = new ToolExecutionPipeline(ctx);
+    phase='skill discovery and scoped access';
+    // Frozen pre-change inventories: only the two allowed roles gain one tool.
+    const previousTranslator='list_agents send_message interrupt_agent lead_send lead_change_advisor lead_routes lead_choose_model lead_start lead_list lead_set_model ask_user_question get_goal create_goal update_goal schedule_create schedule_list schedule_view schedule_edit';
+    const previousReader='read glob grep lead_send list_agents send_message web_search lead_consult lead_request_advisor_change lead_list_models';
+    assert.deepEqual(names(translator).sort(),[...previousTranslator.split(' '),'skill'].sort());
+    assert.deepEqual(names(reader).sort(),[...previousReader.split(' '),'skill'].sort());
+    assert.equal(ctx.tools.get('read',translator),undefined);
+    assert(!names(ordinary).includes('skill'),'skill must not leak to an unrelated preset');
+    const skillSignal=new AbortController().signal;
+    try {
+      for(const agent of [translator,reader,lead,executionChild,ordinary]) {
+        // Empty history is enough for the real host pre-step catalog hooks.
+        const original=agent.session;
+        const originalInbox=agent.inbox;
+        agent.session={...original,surface:{nodes:[]},seq:0,inheritedEventCount:0,snapshotEvents:()=>[],eventAt:()=>undefined,requestHeader:()=>undefined};
+        agent.inbox={nextStep:[],remove(){},prepend(){},replace(){}};
+        try {
+          const pre=messages=>ctx.waterfall(scopeTarget(agent,agent),'agent/pre-step',{
+            agent,messages,signal:skillSignal,turn:1,step:1
+          },()=>({kind:'continue',messages}));
+          const before=await pre([]);
+          const catalogs=before.messages.filter(m=>m.source?.kind==='skill-catalog');
+          const invocation={role:'user',content:[{type:'text',text:'/'+skillName}],source:{kind:'user'}};
+          const explicit=(await pre([invocation])).messages.filter(m=>m.source?.kind==='skill-invocation');
+          const delegated={...invocation,source:{kind:'subagent-message'}};
+          assert(!(await pre([delegated])).messages.some(m=>m.source?.kind==='skill-invocation'),'delegated text does not trigger user invocation');
+          if(agent===ordinary){assert.equal(catalogs.length,0);assert.equal(explicit.length,0);continue;}
+          assert.equal(catalogs.length,1,'one catalog for '+agent.id);
+          assert.deepEqual(catalogs[0].source.entries.map(entry=>entry.name),[skillName]);
+          assert(!JSON.stringify(catalogs[0]).includes(skillBody),'discovery must not auto-load skill instructions');
+          assert.equal(explicit.length,1,'user invocation loads once for '+agent.id);
+          assert(JSON.stringify(explicit[0]).includes(skillBody));
+          const toolSet=await ctx.tools.resolve({agent,modelSelection:{provider:'enabled',model:'test'},signal:skillSignal});
+          try {
+            const load=await pipeline.prepare({agent,name:'skill',callId:'skill-'+agent.id,arguments:{name:skillName},signal:skillSignal,toolSet});
+            assert.equal(load.kind,'dispatch');
+            const loaded=await pipeline.dispatch(load.exec);
+            assert.equal(loaded.result.isError,false);
+            assert(JSON.stringify(loaded.result).includes(skillBody));
+            if(agent===translator||agent===reader) {
+              for(const name of ['../'+skillName,path.join(skillsRoot,skillName)]) {
+                await assert.rejects(()=>ctx.tools.get('skill',agent).execute({name},{agent,signal:skillSignal}),/invalid skill name/);
+              }
+              for(const blocked of ['write','edit','pwsh','lead_execute','subagent','create_skill']) {
+                assert.equal(ctx.tools.get(blocked,agent,toolSet),undefined,blocked+' remains hidden');
+                assert(ctx.tools.checkGuards({agent,name:blocked}),blocked+' remains denied');
+              }
+            }
+          } finally {toolSet.dispose();}
+        } finally {agent.session=original;agent.inbox=originalInbox;}
+      }
+    } catch(error) { step.dispose(); throw error; }
+    phase='tool identity race regression';
     const prepared = await pipeline.prepare({agent:translator,name:'lead_start',callId:'race',arguments:{description:'test',prompt:'test'},signal:new AbortController().signal,toolSet:step});
     assert.equal(prepared.kind,'dispatch');
     let invoked = false;
