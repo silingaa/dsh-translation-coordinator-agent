@@ -1,8 +1,9 @@
+import { listLeadChildren, readLeadEvents, startLeadChild } from './host-compat.js';
 import schema from '@deepseek-ai/schemastery';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { advisorSettings, advisorChangeLocks } from './advisor-state.js';
+import { advisorSettings } from './advisor-state.js';
 import { readModelCatalogue } from './model-catalogue.js';
 export const name = 'lead-coordination-tools';
 export const inject = ['tools', 'subagents', 'agents', 'llm'];
@@ -25,7 +26,7 @@ async function dispatch(ctx, config, args, exec, kind) {
     const consultId=args.consult_id??exec.callId;
     try {
       await ctx.llm.resolveCallConfig(desired,exec.signal);
-      const child=await ctx.subagents.startActivation({provider:'spawn',label:args.description,request:{prompt:[{type:'text',text:args.prompt}],parent:exec.agent,agentPreset:'lead-coordinator-advisor',agentOptions:{...desired,reasoningEffort:desired.reasoningEffort},maxDepth:2},signal:exec.signal,delivery:'parent'});
+      const child=await startLeadChild(ctx,args.description,{prompt:[{type:'text',text:args.prompt}],parent:exec.agent,agentPreset:'lead-coordinator-advisor',agentOptions:{...desired,reasoningEffort:desired.reasoningEffort},maxDepth:2},exec.signal);
       return JSON.stringify({status:'dispatched',childId:child.childId,route:desired,consultId});
     } catch(error) {
       const unavailable={...settings,unavailable:{consultId,request:{description:args.description,prompt:args.prompt},reason:String(error?.message??error)}};
@@ -33,21 +34,19 @@ async function dispatch(ctx, config, args, exec, kind) {
       return JSON.stringify({status:'advisor_unavailable',consultId,request:unavailable.unavailable.request,reason:unavailable.unavailable.reason,message:'Advisor failed and is locked. Ask parent to obtain user approval to replace or disable it.'});
     }
   }
-  const children = await ctx.subagents.listChildren(exec.agent.id, exec.signal);
+  const children = await listLeadChildren(ctx, exec.agent.id, exec.signal);
   const running = children.filter((child) => ctx.agents.get(child.id)?.status === 'running').length;
   if (running >= config.maxParallelSubagents.get()) throw new Error('lead parallel-subagent limit reached');
   // The host uses the parent request header's resolved provider, model and
   // effort. Do not pass agentOptions: they would override that inheritance.
   const agentPreset = 'lead-executor';
-  const child = await ctx.subagents.startActivation({
-    provider: 'spawn', label: args.description,
-    request: { prompt: [{ type: 'text', text: args.prompt }], parent: exec.agent, agentPreset, maxDepth: 2 },
-    signal: exec.signal, delivery: 'parent'
-  });
+  const child = await startLeadChild(ctx, args.description, {
+    prompt: [{type:'text',text:args.prompt}], parent:exec.agent, agentPreset, maxDepth:2
+  }, exec.signal);
   return child.childId;
 }
-function l1(session) {
-  const events = session.snapshotEvents(), records = [], calls = new Map();
+function l1({events,throughSeq}) {
+  const records = [], calls = new Map();
   const hash = (value) => createHash('sha256').update(String(value ?? '')).digest('hex');
   for (const event of events) {
     const data = event.data ?? {}, row = { seq: event.seq, type: event.type, time: event.time };
@@ -72,12 +71,12 @@ function l1(session) {
     else if (event.type === 'request/header') row.route = data.header?.config;
     if (row.tool || ['subagent/catalog','agent-preset/selected','request/header'].includes(event.type)) records.push(row);
   }
-  return { throughSeq: session.seq, eventCount: events.length, records };
+  return { throughSeq, eventCount: events.length, records };
 }
 function registerAdvisorTools(ctx,config){
   const add=(definition)=>ctx.tools.register(definition);
   add({name:'lead_consult',description:'Consult the current user-authorized zero-tool advisor. If unavailable, report the structured failure and ask the parent to replace or disable it.',parameters:{type:'object',properties:{description:{type:'string'},prompt:{type:'string'},consult_id:{type:'string'}},required:['description','prompt']},output,execute:(args,exec)=>dispatch(ctx,config,args,exec,'advisor')});
-  add({name:'lead_request_advisor_change',description:'Notify parent translator of advisor failure and request user-confirmed replacement or disable.',parameters:{type:'object',properties:{consult_id:{type:'string'},reason:{type:'string'},description:{type:'string'},prompt:{type:'string'}},required:['consult_id','reason','description','prompt']},output,async execute(args,exec){const parent=ctx.agents.get(exec.agent.session?.header?.parentSession);if(!parent)return JSON.stringify({status:'parent_unavailable'});const settings=advisorSettings.get(exec.agent.id);if(settings)advisorSettings.set(exec.agent.id,{...settings,unavailable:{consultId:args.consult_id,request:{description:args.description,prompt:args.prompt},reason:args.reason}});advisorChangeLocks.add(exec.agent.id);await ctx.subagents.sendMessage(parent,exec.agent.id,[{type:'text',text:JSON.stringify({type:'advisor-change-request',lead_id:exec.agent.id,...args})}]);return JSON.stringify({status:'advisor_change_requested',consult_id:args.consult_id});}});
+  add({name:'lead_request_advisor_change',description:'Notify parent translator of advisor failure and request user-confirmed replacement or disable.',parameters:{type:'object',properties:{consult_id:{type:'string'},reason:{type:'string'},description:{type:'string'},prompt:{type:'string'}},required:['consult_id','reason','description','prompt']},output,async execute(args,exec){const parent=ctx.agents.get(exec.agent.session?.header?.parentSession);if(!parent)return JSON.stringify({status:'parent_unavailable'});const settings=advisorSettings.get(exec.agent.id);if(settings)advisorSettings.set(exec.agent.id,{...settings,unavailable:{consultId:args.consult_id,request:{description:args.description,prompt:args.prompt},reason:args.reason}});await ctx.subagents.sendMessage(exec.agent,parent.id,[{type:'text',text:JSON.stringify({type:'advisor-change-request',lead_id:exec.agent.id,...args})}],{signal:exec.signal});return JSON.stringify({status:'advisor_change_requested',consult_id:args.consult_id});}});
 }
 export function applyReaderTools(ctx,config){registerAdvisorTools(ctx,config);}
 export function applyReader(ctx,config){registerAdvisorTools(ctx,config);const add=(definition)=>ctx.tools.register(definition);add({name:'lead_list_models',description:'List locally available models and advertised reasoning strengths.',parameters:{type:'object',properties:{}},output,async execute(_args,exec){const rows=await readModelCatalogue(ctx.llm,exec?.signal);return JSON.stringify(rows.map(({provider,model,name,reasoning,catalogueError,detailError})=>({provider,model,name,reasoning,error:catalogueError??detailError})));}});}
@@ -89,7 +88,7 @@ export function apply(ctx,config){
   add({ name: 'lead_capture_handoff', description: 'Write the lead-authored handoff and deterministic L1 event manifest.', parameters: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] }, output, async execute(args, exec) {
     const dir = ctx.get('leadCoordinatorProfileSettings')?.handoffDirectory() || config.handoffDir.get().trim();
     if (!path.isAbsolute(dir)) throw new Error('交接文件未写入：请先在当前 Profile 的 lead-mode-runtime 配置中填写 handoffDir 的绝对目录。');
-    const manifest = l1(exec.agent.session), now = new Date().toISOString(), stamp = now.replace(/[:.]/g, '-');
+    const manifest = l1(await readLeadEvents(ctx,exec.agent,exec.signal)), now = new Date().toISOString(), stamp = now.replace(/[:.]/g, '-');
     const file = path.join(dir, 'lead-handoff-' + stamp + '-' + exec.agent.id.slice(-8) + '.md');
     const body = ['# Lead Handoff','','Old lead: ' + exec.agent.id,'Created: ' + now,'L1 event count: ' + manifest.eventCount,'L1 through seq: ' + manifest.throughSeq,'','## L2 handoff summary',scrub(args.summary,50000),'','## L1 mechanical manifest',JSON.stringify(manifest,null,2),''].join('\n');
     await mkdir(dir, { recursive: true }); await writeFile(file, body, { encoding: 'utf8', flag: 'wx', mode: 0o600 });

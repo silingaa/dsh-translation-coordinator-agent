@@ -209,7 +209,13 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
         const child={id:'child-'+(live.length+1),session:{header:{id:'child-'+(live.length+1),parentSession:request.request.parent.id,agentPreset:request.request.agentPreset}},status:'idle',model:{current:()=>child.selected??options,select:route=>{child.selected=route;}}};
         const scope=createScope(ctx,child); child.ctx=scope.ctx; scopes.push(scope); await reg.mount(child.ctx,request.request.agentPreset); live.push(child); durableChildren(parent.id).push({id:child.id,label:request.label}); await ctx.serial(scopeTarget(child,child),'agent/created',{agent:child}); return {childId:child.id};
       },
-      listChildren: async parentId => [...durableChildren(parentId)], sendMessage: async (target,from,payload) => (messages.push({target:target.id,from:from.id,text:payload[0].text}),'sent')
+      listChildren: async parentId => [...durableChildren(parentId)], sendMessage: async (sender,target,payload,{signal}) => {
+        assert.equal(ctx.agents.get(sender.id),sender);
+        assert.equal(typeof target,'string');
+        signal.throwIfAborted();
+        messages.push({target,from:sender.id,text:payload[0].text});
+        return 'sent';
+      }
     };
     ctx.provide('subagents',subagentService);
     await ctx.plugin(Registry, { default:'ordinary' });
@@ -350,9 +356,15 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     assert.equal(advisorSettings.get(advisorStarted.childId).unavailable.consultId,'consult-1');
     const locked=JSON.parse(await consult.execute({description:'review',prompt:'original request',consult_id:'consult-2'},{agent:advisorLead,signal:new AbortController().signal,callId:'consult-call-2'}));
     assert.equal(locked.consultId,'consult-1','failed advisor blocks new calls until user action');
+    const requestChange=ctx.tools.get('lead_request_advisor_change',advisorLead);
+    await requestChange.execute({consult_id:'consult-1',reason:'provider unavailable',description:'review',prompt:'original request'},{agent:advisorLead,signal:new AbortController().signal});
+    assert.equal(messages.at(-1).from,advisorLead.id);
+    assert.equal(messages.at(-1).target,translator.id);
     changeMode=true;
     const changed=await changeTool.execute({lead_id:advisorStarted.childId,consult_id:'consult-1',reason:'provider unavailable',description:'review',prompt:'original request'},{agent:translator,signal:new AbortController().signal});
     assert.match(changed,/更换顾问/);
+    assert.equal(messages.at(-1).from,translator.id);
+    assert.equal(messages.at(-1).target,advisorLead.id);
     assert.deepEqual(questionCalls.slice(-2).map(q=>q.questions[0].id),['advisor-action','advisor-model']);
     assert.match(questionCalls.at(-1).questions[0].options.find(x=>x.label==='test-provider/advisor-model').description,/唯一可选/,'single supported advisor strength is visible on model option');
     assert.equal(advisorSettings.get(advisorStarted.childId).route.model,'advisor-model');
@@ -388,19 +400,22 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     assert.match(messages.at(-1).text,/from=translator to=reader/);
     const executorSend=ctx.tools.get('lead_send',lead);
     assert(readerSend && executorSend, 'lead roles can relay through declared tool');
-    await readerSend.execute({lead_id:executorStarted.childId,message:'analysis done'},{agent:reader,signal:new AbortController().signal,callId:'reader-msg-'+Date.now()});
-    assert.match(messages.at(-1).text,/from=reader to=executor/);
-    await readerSend.execute({lead_id:translator.id,message:'blocked: needs coordination'},{agent:reader,callId:'reader-parent'});
+    assert.equal(messages.at(-1).from,translator.id);
+    assert.equal(messages.at(-1).target,readerStarted.childId);
+    await assert.rejects(()=>readerSend.execute({lead_id:executorStarted.childId,message:'analysis done'},{agent:reader,signal:new AbortController().signal,callId:'reader-msg-'+Date.now()}),/父翻译层转发/);
+    await readerSend.execute({lead_id:translator.id,message:'blocked: needs coordination'},{agent:reader,signal:new AbortController().signal,callId:'reader-parent'});
     assert.match(messages.at(-1).text,/from=reader to=translator/);
+    assert.equal(messages.at(-1).from,reader.id);
+    assert.equal(messages.at(-1).target,translator.id);
     const other=make('foreign-lead','coordinator-lead','foreign-translator');
     live.push(other);
     await assert.rejects(()=>readerSend.execute({lead_id:other.id,message:'outside tree'},{agent:reader,callId:'outside-tree'}),/not permitted/);
     await assert.rejects(()=>switchTool.execute({lead_id:other.id,route:'test-provider/reader-model'},{agent:translator}),/直接创建/);
     live.pop();
-    await executorSend.execute({lead_id:readerStarted.childId,message:'validated result'},{agent:lead,signal:new AbortController().signal,callId:'executor-msg-'+Date.now()});
-    assert.match(messages.at(-1).text,/from=executor to=reader/);
+    await executorSend.execute({lead_id:translator.id,message:'validated result'},{agent:lead,signal:new AbortController().signal,callId:'executor-msg-'+Date.now()});
+    assert.match(messages.at(-1).text,/from=executor to=translator/);
     await assert.rejects(()=>readerSend.execute({lead_id:readerStarted.childId,message:'reader cycle'},{agent:reader,signal:new AbortController().signal,callId:'reader-cycle'}),/not permitted/);
-    await assert.rejects(()=>executorSend.execute({lead_id:readerStarted.childId,message:'hop overflow',hop:4},{agent:lead,signal:new AbortController().signal,callId:'hop-overflow'}),/hop limit/);
+    await assert.rejects(()=>executorSend.execute({lead_id:translator.id,message:'hop overflow',hop:4},{agent:lead,signal:new AbortController().signal,callId:'hop-overflow'}),/hop limit/);
     const children=JSON.parse(await listTool.execute({},{agent:translator,signal:new AbortController().signal}));
     assert(children.some(c=>c.id===readerStarted.childId&&c.role==='reader'&&c.model.model==='reader-model'));
     assert(children.some(c=>c.id===executorStarted.childId&&c.role==='executor'&&c.model.model==='executor-model'));

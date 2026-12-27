@@ -1,3 +1,4 @@
+import { listLeadChildren, startLeadChild } from './host-compat.js';
 import schema from '@deepseek-ai/schemastery';
 import { randomUUID } from 'node:crypto';
 import { advisorSettings } from './advisor-state.js';
@@ -216,17 +217,15 @@ export function apply(ctx, config) {
         const route=selection.route;
         const routeId=selection.routeId;
         await ctx.llm.resolveCallConfig(route, exec.signal);
-        const children = await ctx.subagents.listChildren(exec.agent.id, exec.signal);
+        const children = await listLeadChildren(ctx, exec.agent.id, exec.signal);
         exec.signal?.throwIfAborted();
         const label = nextLeadLabel(children, role);
         userSelections.delete(args.selection_id);
         // An unspecified strength means adapter default, not an inherited parent override.
         const agentOptions={...route,reasoningEffort:route.reasoningEffort};
-        const result = await ctx.subagents.startActivation({
-          provider: 'spawn', label,
-          request: { prompt: [{ type: 'text', text: args.prompt }], parent: exec.agent, agentPreset: preset, agentOptions, maxDepth: 2 },
-          signal: exec.signal, delivery: 'parent'
-        });
+        const result = await startLeadChild(ctx, label, {
+          prompt: [{type:'text',text:args.prompt}], parent:exec.agent, agentPreset:preset, agentOptions, maxDepth:2
+        }, exec.signal);
         advisorSettings.set(result.childId,advisorSettings.get('selection:'+args.selection_id)??selection.advisor);
         advisorSettings.delete('selection:'+args.selection_id);
         return JSON.stringify({ childId: result.childId, label, description:args.description, role, route: routeId, advisorEnabled:selection.advisor.enabled });
@@ -240,7 +239,7 @@ export function apply(ctx, config) {
     parameters: { type: 'object', properties: {}, required: [] },
     output,
     async execute(_args, exec) {
-      const children = await ctx.subagents.listChildren(exec.agent.id, exec.signal);
+      const children = await listLeadChildren(ctx, exec.agent.id, exec.signal);
       const rows = children.map((child) => {
         const agent = ctx.agents.get(child.id);
         const preset = agent?.session?.header?.agentPreset;

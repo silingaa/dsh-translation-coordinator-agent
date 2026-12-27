@@ -46,8 +46,8 @@ export function apply(ctx){
       exec.signal?.throwIfAborted();
       advisorSettings.set(lead.id,settings);
       committed=true;
-      await ctx.subagents.sendMessage(lead,exec.agent.id,[{type:'text',text:JSON.stringify({type:'advisor-change-approved',consult_id:args.consult_id,enabled:settings.enabled})}]);
+      await ctx.subagents.sendMessage(exec.agent,lead.id,[{type:'text',text:JSON.stringify({type:'advisor-change-approved',consult_id:args.consult_id,enabled:settings.enabled})}],{signal:exec.signal});
       return settings.enabled?'已按你的确认向 Lead 更换顾问。':'已按你的确认通知 Lead 停止使用顾问。';
-    }catch(error){return '更换顾问处理失败；顾问保持锁定。错误：'+String(error?.message??error);}finally{if(committed)advisorChangeLocks.delete(lead.id);}
+    }catch(error){return (committed?'顾问设置已更新，但未确认通知送达。错误：':'更换顾问处理失败；旧设置保持不变。错误：')+String(error?.message??error);}finally{advisorChangeLocks.delete(lead.id);}
   }});
 }

@@ -1,11 +1,12 @@
 {
   "name": "dsh-lead-coordinator-mode",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/silingaa/dsh-translation-coordinator-agent.git"
   },
   "private": true,
+  "engines": { "dsh": "0.2.2-rc.1" },
   "type": "module",
   "description": "DSH Lead coordinator, Reader and Executor workflow bundle.",
   "exports": {
@@ -23,6 +24,10 @@
   },
   "files": [
     "index.js",
+    "host-layout.js",
+    "host-compat.js",
+    "stage-compat.mjs",
+    "modern-composition-test.mjs",
     "advisor-change-tools.js",
     "model-catalogue.js",
     "advisor-state.js",

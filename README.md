@@ -41,21 +41,31 @@
 
 ## 安装到测试 Profile
 
-先准备 **Git**（从仓库或 Git 测试包克隆时需要）、**Node.js 22.13 或更新版本**及 **pnpm 11**。建议先运行 `git --version`、`node --version` 和 `pnpm --version` 检查。使用已初始化的测试 Profile；安装前退出正在使用该配置的 DSH 窗口。
+### 0.1.7 候选：按宿主选包
+
+| 实测目标 | 选择 | 工具模式 |
+| --- | --- | --- |
+| DSH Desktop `0.2.2-rc.1` | `-legacy.tgz` | 保留旧版原生执行器、工具清单限制及执行守卫 |
+| DSH `0.3.0-rc.5`、`0.4.0-rc.1` | `-modern.tgz` | 显式原生注册器、逐角色工具白名单及执行守卫 |
+
+两个文件是**同一个插件名与版本**，业务代码相同，一个 Profile 只能选其中一个。未列出的 DSH 版本不视为已兼容；不要根据桌面壳或 Electron 版本选号。旧宿主的同级 Lead 消息需要经父翻译层转发。对应宿主安装文档和实际验收结果见 [验收清单](ACCEPTANCE.md)。
 
 ### 从源码打包，再用 DSH 安装
 
-在克隆根目录运行：
+准备 Node.js 与 pnpm 11；如果同时运行两个新版宿主，使用其要求的 Node.js（`^24.22.3 || >=26.13.1`）。在克隆根目录选择一个目标：
 
 ```powershell
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm pack --pack-destination dist
-$Tgz = (Resolve-Path -LiteralPath './dist/dsh-lead-coordinator-mode-0.1.6.tgz').Path
+$Layout = 'modern' # DSH 0.2.2-rc.1 改为 'legacy'
+New-Item -ItemType Directory -Force -Path dist | Out-Null
+node stage-compat.mjs $Layout "dist/$Layout"
+pnpm --dir "dist/$Layout" pack --pack-destination .
+$Tgz = (Resolve-Path -LiteralPath "./dist/$Layout/dsh-lead-coordinator-mode-0.1.7.tgz").Path
 dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 ```
 
-将 `<测试配置名>` 换成实际名称。也可直接使用维护者提供的同版本 `.tgz`，跳过克隆及打包步骤；将 `$Tgz` 设为该文件的绝对路径。使用带引号的绝对路径，支持空格或中文，例如 `D:/试装 目录/dsh-lead-coordinator-mode-0.1.6.tgz`。
+将 `<测试配置名>` 换成已初始化的隔离配置，安装前先退出该配置中的 DSH。也可以直接使用维护者提供的对应宿主后缀安装包；把 `$Tgz` 设为该包的绝对路径。不要手工替换已安装包内的配置。
 
+插件声明了 `@deepseek-ai/schemastery` peer。若宿主未提供该模块且测试 Profile 关闭了自动安装 peer（出现缺失警告或插件加载错误），在该隔离 Profile 另行安装宿主对应版本；本机验证分别使用 `3.19.0`、`3.20.1`、`3.21.0`。
 如果 `dsh` 不在 PATH，Windows Desktop 可使用安装目录中的命令包装器，例如：
 
 ```powershell
@@ -89,7 +99,8 @@ dsh plugin --profile <测试配置名> add "$Tgz" --ignore-scripts
 在能访问宿主模块的 Node/Electron 环境运行：
 
 ```text
-node release-test.mjs <宿主 node_modules 目录>
+node release-test.mjs <旧版宿主 node_modules 目录>
+node dist/modern/modern-composition-test.mjs <新版宿主 node_modules 目录>
 ```
 
 也可设置 `DSH_MODULES_DIR` 后运行 `pnpm test`。若宿主包在 Electron 的 `app.asar` 中，普通 Node 无法访问归档虚拟路径；请从能读取该归档的 DSH 工具会话导入 [release-test.mjs](release-test.mjs)，显式调用 `run({modulesDir, tempBase})`。`tempBase` 是一个已存在的绝对临时目录。

@@ -1,4 +1,5 @@
 import schema from '@deepseek-ai/schemastery';
+import { assertLeadHost } from './host-compat.js';
 export const name = 'lead-coordinator-mode';
 export const inject = ['subagents', 'agents', 'tokenMeter'];
 export const Config = schema.object({
@@ -12,6 +13,7 @@ export const Config = schema.object({
 });
 
 export function apply(ctx, config) {
+  assertLeadHost(ctx);
   ctx.provide('leadCoordinatorProfileSettings', {
     execution: () => ({
       provider: config.executorProvider.get().trim(),
@@ -44,7 +46,7 @@ export function apply(ctx, config) {
         if (actions.length === 0) actions.push('Report these thresholds and contextWindow to the user.');
         const current = ctx.tokenMeter.contextPressure(session);
         const notice = 'LEAD_CONTEXT_THRESHOLD\npressureTokens=' + pressure + '\ncontextWindow=' + (current.contextWindow ?? 'unknown') + '\nthresholdsCrossed=' + crossed.join(',') + '\n' + actions.join('\n');
-        await ctx.subagents.sendMessage(lead, parentId, [{type:'text', text:notice}]);
+        await ctx.subagents.sendMessage(lead, parentId, [{type:'text', text:notice}], {signal:AbortSignal.timeout(15_000)});
         sent.set(session, pressure);
       } catch (error) {
         ctx.logger.warn('lead context threshold notification failed: %s', String(error?.message ?? error));

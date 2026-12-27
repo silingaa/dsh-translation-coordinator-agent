@@ -20,12 +20,13 @@ export function apply(ctx,config={}) {
         : to==='translator' ? target.id===parentId : Boolean(parentId && targetParentId===parentId);
       const toParent=role!=='translator'&&to==='translator';
       if(!related||(!canSend[role].has(to)&&!toParent))throw new Error('relay direction '+role+' -> '+to+' is not permitted');
+      if (role!=='translator'&&!toParent&&typeof ctx.subagents.listChildren==='function') throw new Error('此 DSH 版本不支持直接向同级 Lead 发送消息，请由父翻译层转发。');
       const hop=args.hop??0;if(hop>=4)throw new Error('relay hop limit reached');
       const msgId=args.msg_id??exec.callId??exec.token;const now=Date.now();
       for(const [id,time] of [...seen])if(now-time>600000)seen.delete(id);
       if(msgId&&seen.has(msgId))throw new Error('duplicate relay message '+msgId);if(msgId)seen.set(msgId,now);
       const envelope='[lead relay from='+role+' to='+to+' hop='+(hop+1)+' msg_id='+(msgId??'unknown')+']\n'+args.message;
-      await ctx.subagents.sendMessage(target,exec.agent.id,[{type:'text',text:envelope}]);
+      await ctx.subagents.sendMessage(exec.agent,target.id,[{type:'text',text:envelope}],{signal:exec.signal});
       return 'relayed to '+to+' lead '+target.id+' hop='+(hop+1);
     }
   });
