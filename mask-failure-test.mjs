@@ -20,7 +20,7 @@ export async function run() {
   } } } };
   const ctx = {
     agents:{list:()=>live}, agentPresets:{composedPreset:()=>currentRole, acquireScope:async()=>{ throw new Error('no registry in fault unit'); }},
-    tools:{view:()=>({restrictableNames:known})}, logger:{warn:(...args)=>warnings.push(args)},
+    tools:{setExecutor(){},view:()=>({restrictableNames:known})}, logger:{warn:(...args)=>warnings.push(args)},
     on(name, fn) { const list=listeners.get(name) ?? []; list.push(fn); listeners.set(name,list); },
     effect(fn) { cleanup=fn(); }
   };

@@ -16,6 +16,10 @@
         description: 仅供主 Lead 自动派发具体任务的执行子角色。普通用户请勿选此项；请从“🟢 协调模式 - Lead 主入口”进入。
         order: 11
         plugins:
+          - id: lead-native-compat
+            name: 'dsh-lead-coordinator-mode/native-compat'
+            config:
+              role: lead-executor
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
@@ -112,8 +116,10 @@
             name: '@deepseek-ai/dsh-skill-filesystem'
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
-          - id: native-executor
-            name: '@deepseek-ai/dsh-tool-executor-native'
+          - id: lead-native-compat
+            name: 'dsh-lead-coordinator-mode/native-compat'
+            config:
+              role: coordinator-translator
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
@@ -162,8 +168,10 @@
             name: 'dsh-lead-coordinator-mode/lead-relay-tools'
             config:
               role: executor
-          - id: tool-executor-native
-            name: '@deepseek-ai/dsh-tool-executor-native'
+          - id: lead-native-compat
+            name: 'dsh-lead-coordinator-mode/native-compat'
+            config:
+              role: coordinator-lead
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
@@ -225,6 +233,10 @@
         description: 由 Lead 创建并管理的内部只读分析子角色，只能读文件和搜索，不能执行任务。普通用户请勿单独选择；持久 Lead 工作流请选“🟢 协调模式 - Lead 主入口（翻译层）”。
         order: 14
         plugins:
+          - id: lead-native-compat
+            name: 'dsh-lead-coordinator-mode/native-compat'
+            config:
+              role: coordinator-lead-reader
           - id: lead-reader-tools
             name: 'dsh-lead-coordinator-mode/lead-reader-tools'
             config:
@@ -313,8 +325,10 @@
         plugins:
           - id: advisor-guard
             name: 'dsh-lead-coordinator-mode/advisor-guard'
-          - id: native-executor
-            name: '@deepseek-ai/dsh-tool-executor-native'
+          - id: lead-native-compat
+            name: 'dsh-lead-coordinator-mode/native-compat'
+            config:
+              role: lead-coordinator-advisor
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:

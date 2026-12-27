@@ -1,4 +1,5 @@
 import { ROLE_TOOLS } from './isolation-policy.js';
+import { toolsLayout } from './host-layout.js';
 
 export const name = 'lead-agent-tool-mask';
 export const inject = ['tools', 'agents', 'agentPresets'];
@@ -6,6 +7,7 @@ export const inject = ['tools', 'agents', 'agentPresets'];
 // Restrict exact Agent scopes, not preset-generation scopes. The preset's
 // execution guard remains the fail-closed backstop during recomposition.
 export function apply(ctx) {
+  if (toolsLayout(ctx.tools)==='modern') return;
   const masks = new Map();
   let syncing = false;
   let dirty = false;

@@ -22,6 +22,7 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     if (!useInstalledSchema && context.parentURL?.startsWith(url(localDir + path.sep)) && specifier === '@deepseek-ai/schemastery') {
       return nextResolve(url(path.join(modulesDir, '@deepseek-ai', 'schemastery', 'lib', 'index.cjs')), context);
     }
+    if(specifier==='@deepseek-ai/dsh-tool-executor-native') return nextResolve(host('dsh-tool-executor-native'),context);
     return nextResolve(specifier, context);
   }});
   let ctx; let phase='setup'; const scopes = []; const live = [];
@@ -117,6 +118,11 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     await ctx.plugin(Loader);
     ctx.loader.builtins.group = Group;
     new SystemPrompt(ctx, {}); new Tools(ctx); new Projections(ctx);
+    const native=await import(host('dsh-tool-executor-native'));
+    // Deliberately give the host root a transport declaration so the assertion
+    // below checks the selected native renderer, not just an empty registry.
+    const hostExecutor={describe:()=>({schemas:[{name:'fixture_host_transport'}]})};
+    ctx.tools.setExecutor(hostExecutor);
     ctx.provide('workingDirectory', { ensure: async () => profileCwd });
     ctx.provide('agents', { list: () => live, get: id => live.find(a => a.id === id) });
     const questionCalls=[];
@@ -491,6 +497,11 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
     }
     const executionChild=live.find(agent=>agent.id===dispatched);
     assert(names(executionChild).includes('read')&&names(executionChild).includes('write'));
+    assert(ctx.tools.selectExecutor(translator) instanceof native.NativeToolExecutor);
+    assert(ctx.tools.selectExecutor(lead) instanceof native.NativeToolExecutor);
+    assert.equal(ctx.tools.selectExecutor(reader),hostExecutor);
+    assert.equal(ctx.tools.selectExecutor(executionChild),hostExecutor);
+    assert.equal(ctx.tools.selectExecutor(ordinary),hostExecutor);
     assert(!names(executionChild).includes('subagent'));
     phase='real filesystem tool roundtrip';
     const inputFile=path.join(testRoot,'测试 输入.txt');
@@ -509,6 +520,9 @@ export async function run({ modulesDir = process.env.DSH_MODULES_DIR, profilePat
 
     for(const child of live.filter(agent=>agent.session.header.agentPreset==='lead-coordinator-advisor')) {
       assert.deepEqual(names(child),[],'advisor must not expose inherited tools');
+      const rendering=ctx.tools.selectExecutor(child);
+      assert(rendering instanceof native.NativeToolExecutor);
+      assert.deepEqual(rendering.describe(ctx.tools.definitions(child)).schemas,[],'advisor request has no inherited transport declaration');
       assert(ctx.tools.checkGuards({agent:child,name:'write'}));
     }
     Object.assign(lead.session,{snapshotEvents:()=>[],seq:0});

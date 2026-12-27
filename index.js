@@ -1,7 +1,7 @@
 import schema from '@deepseek-ai/schemastery';
 import { assertLeadHost } from './host-compat.js';
 export const name = 'lead-coordinator-mode';
-export const inject = ['subagents', 'agents', 'tokenMeter'];
+export const inject = ['tools', 'subagents', 'agents', 'tokenMeter'];
 export const Config = schema.object({
   reportThresholds: schema.array(schema.number().step(1).min(1)).default([200000,300000,400000,500000,600000,700000,725000,750000,775000]).volatile(),
   handoffDraftFrom: schema.number().step(1).min(1).default(600000).volatile(),

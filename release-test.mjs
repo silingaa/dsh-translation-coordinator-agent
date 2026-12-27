@@ -9,6 +9,9 @@ const root = fileURLToPath(new URL('./',import.meta.url));
 export async function run({modulesDir=process.env.DSH_MODULES_DIR,tempBase=tmpdir(),useInstalledSchema=false}={}) {
   if (!modulesDir) throw new Error('Set DSH_MODULES_DIR to the DSH Host node_modules directory');
   modulesDir=path.resolve(modulesDir);
+  const hostVersion=JSON.parse(await readFile(path.join(modulesDir,'@deepseek-ai/dsh/package.json'),'utf8')).version;
+  if(hostVersion==='0.3.0-rc.5'||hostVersion==='0.4.0-rc.1')return (await import('./modern-composition-test.mjs')).run({modulesDir,tempBase});
+  assert.equal(hostVersion,'0.2.2-rc.1','unsupported DSH test host');
   if(!path.isAbsolute(tempBase)) throw new Error('Pass an existing absolute tempBase in a DSH tool session');
   const temp=await mkdtemp(path.join(tempBase,'dsh-lead-release-'));
   const manifestFile=path.join(root,'package.json');

@@ -7,12 +7,10 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { ROLE_TOOLS } from './isolation-policy.js';
-import { hostLayout } from './host-layout.js';
 import { listLeadChildren, readLeadEvents } from './host-compat.js';
 
 const root=fileURLToPath(new URL('.',import.meta.url));
 export async function run({modulesDir,tempBase=tmpdir()}={}) {
-  assert.equal(hostLayout,'modern','test the staged modern package');
   const anchor=path.resolve(modulesDir,'@deepseek-ai/dsh/package.json');
   const version=JSON.parse(await readFile(anchor,'utf8')).version;
   assert(['0.3.0-rc.5','0.4.0-rc.1'].includes(version),'unexpected DSH '+version);
@@ -25,8 +23,10 @@ export async function run({modulesDir,tempBase=tmpdir()}={}) {
   };
   const load=id=>import(host('@deepseek-ai/'+id));
   const rootUrl=pathToFileURL(root).href;
+  const nativeFixtureUrl=host('@deepseek-ai/dsh-tool-registry-native');
   const hook=registerHooks({resolve(id,context,next){
     if(id==='@deepseek-ai/schemastery'&&context.parentURL?.startsWith(rootUrl))return next(host(id),context);
+    if(id==='@deepseek-ai/dsh-tool-registry-native')return next(nativeFixtureUrl,context);
     return next(id,context);
   }});
   const temp=await mkdtemp(path.join(tempBase,'dsh-lead-modern-'));
@@ -41,7 +41,8 @@ export async function run({modulesDir,tempBase=tmpdir()}={}) {
     ].map(load));
     const pkg=JSON.parse(await readFile(path.join(root,'package.json'),'utf8'));
     assert.equal(boot.evaluatePluginCompatibility(pkg,{},version),undefined);
-    assert(boot.evaluatePluginCompatibility(pkg,{},'0.2.2-rc.1'));
+    assert.equal(boot.evaluatePluginCompatibility(pkg,{},'0.2.2-rc.1'),undefined);
+    assert(boot.evaluatePluginCompatibility(pkg,{},'0.4.0-rc.2'));
     const profileModules=path.join(temp,'node_modules');
     const manifestPath=path.join(temp,'package.json');
     await mkdir(profileModules);
@@ -53,7 +54,8 @@ export async function run({modulesDir,tempBase=tmpdir()}={}) {
     const rows=boot.composeEntries([...loaded.layers.map(layer=>layer.patches),loaded.patches]);
     const configs=rows.filter(row=>row.name==='@deepseek-ai/dsh-agent-preset').map(row=>row.config);
     assert.equal(configs.length,5);
-    assert(!rows.some(row=>row.id==='lead-agent-tool-mask'));
+    assert(rows.some(row=>row.id==='lead-agent-tool-mask'));
+    assert(!JSON.stringify(configs).includes('@deepseek-ai/dsh-tool-registry-native'));
     const convert=row=>{
       if(row.group)return {...row,config:row.config.map(convert)};
       if(row.name==='@deepseek-ai/dsh-skill-filesystem')return {...row,name:host(row.name),config:{includeDefaultRoots:false,watch:false}};
@@ -65,7 +67,8 @@ export async function run({modulesDir,tempBase=tmpdir()}={}) {
     await ctx.plugin(Loader); ctx.loader.builtins.group=Group;
     new SessionDataService(ctx); new Projection(ctx);
     await ctx.plugin(SystemPrompt,{}); new Tools(ctx);
-    await ctx.plugin(native);
+    // A restricted deployment default makes a missing worker override visible.
+    await ctx.plugin(native,{allow:['outside_role_fixture']});
     await ctx.plugin(SkillRegistry);
     await ctx.plugin(Commands);
     new LocalFileSystem(ctx,{cwd:temp,diffBasisMaxBytes:1048576});
@@ -114,9 +117,9 @@ export async function run({modulesDir,tempBase=tmpdir()}={}) {
     const reg=ctx.agentPresets;
     await reg.register({id:'ordinary',plugins:[]});
     for(const config of configs){
-      const plugin=config.plugins.find(row=>row.id==='tool-registry-native');
-      assert.equal(plugin?.name,'@deepseek-ai/dsh-tool-registry-native');
-      assert.deepEqual(plugin.config?.allow,ROLE_TOOLS[config.id]);
+      const plugin=config.plugins.find(row=>row.id==='lead-native-compat');
+      assert.equal(plugin?.name,'dsh-lead-coordinator-mode/native-compat');
+      assert.equal(plugin.config.role,config.id);
       await reg.register({...config,plugins:config.plugins.map(convert)});
     }
     for(const row of await reg.list())assert(!row.broken,row.id+': '+row.broken);
